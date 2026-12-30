@@ -10,20 +10,22 @@
 
 镜像 `ghcr.io/jiemo9527/frp-perm:latest`（Linux amd64），也可指定 `sha-<完整提交号>`。镜像内含管理面板、服务端、健康检查以及可按平台选择的客户端，不包含设备身份、实例证书或管理员密钥。
 
-在 Linux 主机上使用 [Compose 示例](docker/compose.yaml)。镜像来自 GitHub Container Registry（GHCR），不是 Docker Hub。将示例中的地址换成自己的局域网地址和网段。数据目录由 `FRP_DATA_DIR` 指定，推荐在宿主机上使用独立的持久化目录：
+在 Linux 主机上以 root 身份使用 [Compose 示例](docker/compose.yaml)。镜像来自 GitHub Container Registry（GHCR），不是 Docker Hub。将示例中的地址换成自己的局域网地址和网段。数据目录由 `FRP_DATA_DIR` 指定，推荐在宿主机上使用独立的持久化目录：
 
 ```sh
-cd docker
+install -d -m 0700 /root/docker/frp
+cp docker/compose.yaml /root/docker/frp/compose.yaml
+cd /root/docker/frp
 export LAN_IP=10.85.40.10 LAN_CIDR=10.85.40.0/24
-export FRP_DATA_DIR=/mnt/data/docker/frp/lan-data
-sudo install -d -m 0700 -o 65532 -g 65532 "$FRP_DATA_DIR"
+export FRP_DATA_DIR=/root/docker/frp/lan-data
+install -d -m 0700 -o 65532 -g 65532 "$FRP_DATA_DIR"
 docker compose config -q
 docker compose pull
 docker compose up -d
 docker compose ps
 ```
 
-启动前确认宿主机目录存在且可写。上述环境变量应保存在本机 `docker/.env` 中，方便后续重建时复用，不要提交该文件。不指定 `FRP_DATA_DIR` 时沿用旧版示例的 `./data`。如果 `/mnt/data/docker` 是 Docker 引擎的数据根目录，请勿清理或重置其内容；请将应用数据另行备份到该目录之外。
+启动前确认宿主机目录存在且可写。上述环境变量应保存在本机 `/root/docker/frp/.env` 中，方便后续重建时复用，不要提交该文件。不指定 `FRP_DATA_DIR` 时沿用旧版示例的 `./data`。将 Compose 文件和数据目录一起备份，备份中含敏感信息。
 
 ### 数据与升级
 
