@@ -34,11 +34,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if !g.Local(*admin) {
+	if !g.CanBind(*admin) {
 		log.Fatal("admin must be loopback or in LAN")
 	}
 	ip, err := netip.ParseAddr(*addr)
-	if err != nil || !ip.Is4() || !g.Local(net.JoinHostPort(*addr, "1")) || *port < 1 || *port > 65535 {
+	if err != nil || !ip.Is4() || !g.CanBind(net.JoinHostPort(*addr, "1")) || *port < 1 || *port > 65535 {
 		log.Fatal("bind a specific local IPv4 and valid port")
 	}
 	if *endpoint == "" {

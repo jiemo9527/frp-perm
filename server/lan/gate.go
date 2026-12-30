@@ -6,8 +6,9 @@ import (
 )
 
 type State struct {
-	Endpoint     string `json:",omitempty"`
-	EndpointPort int    `json:",omitempty"`
+	Networks     []string `json:",omitempty"`
+	Endpoint     string   `json:",omitempty"`
+	EndpointPort int      `json:",omitempty"`
 	CA, CAKey    string
 	Devices      map[string]Device
 	Rules        []Rule

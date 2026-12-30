@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 //go:embed index.html
@@ -66,7 +67,7 @@ func (g *Gate) view(info runtimeInfo) []byte {
 		}
 		devices = append(devices, v)
 	}
-	b, _ := json.Marshal(map[string]any{"Runtime": info, "Endpoint": g.st.Endpoint, "EndpointPort": g.st.EndpointPort, "Devices": devices, "Rules": append([]Rule{}, g.st.Rules...), "LAN": g.LAN.String(), "Streams": len(g.streams)})
+	b, _ := json.Marshal(map[string]any{"Runtime": info, "Endpoint": g.st.Endpoint, "EndpointPort": g.st.EndpointPort, "Devices": devices, "Rules": append([]Rule{}, g.st.Rules...), "LAN": strings.Join(g.networksLocked(), ", "), "Networks": g.networksLocked(), "Streams": len(g.streams)})
 	return b
 }
 func (g *Gate) profile(id, addr string, port int) ([]byte, error) {
@@ -171,6 +172,7 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 			return
 		}
 		e.runtime = runtimeInfo{host, addr, port}
+		e.source = r.RemoteAddr
 		switch r.URL.Path {
 		case "/api/pair":
 			g.sendQR(w, host, e.ID)

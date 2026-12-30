@@ -578,6 +578,36 @@
       .telemetry .actions button { flex: 1; }
       .telemetry .row, #devices .row { gap: 6px; }
     }
+    /* Compact overview and list layout */
+    header>div {min-height:44px;gap:8px}
+    header svg {width:24px;height:24px} header b{font-size:16px}
+    header button,#refresh{min-height:32px;padding:4px 10px}
+    main{padding-block:12px 32px}
+    .overview{display:flex;align-items:center;gap:14px;background:white;border:1px solid var(--ln);border-radius:10px;padding:8px 14px}
+    .overview h1 {font-size:16px;white-space:nowrap}
+    #stats{flex:1;padding:0;gap:0;border:0;box-shadow:none;margin:0}
+    #stats>div{padding:0 8px;display:flex;align-items:center;justify-content:center;gap:9px}
+    #stats .num{font-size:17px;white-space:nowrap;color:#153c46}
+    .tabs{margin-top:6px}.tabs button{padding-block:8px;font-size:14px}
+    [role=tabpanel]{margin-top:10px;border-radius:10px}
+    .bar.pad{padding:11px 15px}.bar.pad h2{font-size:16px}
+    #devices>.entry{padding:9px 15px}.telemetry{margin-top:3px}.telemetry summary{padding-block:4px}
+    .tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:0 15px 10px}
+    .tools input[type=search],.tools select{margin:0;min-width:0;width:auto;padding:6px 9px;font-size:13px;min-height:34px}
+    .tools input[type=search]{flex:1 1 160px;max-width:320px}.tools label{font-weight:500;color:var(--sub);margin:0}
+    .tools small{margin-left:auto}.tools select{max-width:100%}
+    .sl{display:grid;grid-template-columns:minmax(110px,1.3fr) minmax(105px,1fr) minmax(157px,1.25fr) minmax(160px,1.45fr) 115px;align-items:center;gap:10px;padding:7px 15px;font-size:13px}
+    .sl.head{color:var(--sub);background:#f4f8f9;font-size:12px;border-top:1px solid var(--ln);padding-block:6px}
+    .sl.entry:hover{background:#f8fbfb}.sl .actions{justify-content:end;gap:2px;width:auto}
+    .sl .channels{margin:0;gap:4px}.sl .tag{padding:2px 6px;font-size:11px}.sl h3{font-size:14px}.sl small{display:block;font-size:12px}
+    .sl .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#99aab1;margin-right:6px}.sl .dot.on{background:#0a977b}
+    .copyAddr{display:inline-flex;align-items:center;gap:7px;border:1px solid #c9e4df;border-radius:6px;background:#edf8f5;color:#075f55;font:600 13px/1.5 Consolas,monospace;padding:5px 8px;white-space:nowrap;justify-self:start;user-select:all}
+    .copyAddr:hover{background:#d6f0e9}.copyAddr svg{pointer-events:none;flex:none}.sl .quiet{padding:6px 5px}
+    .netRow{display:flex;align-items:center;gap:6px;margin:6px 0}.netRow input[type=text]{width:100%;min-width:0;flex:1;margin:0;font-family:monospace}.netRow button{flex:none}
+    #netForm{border-top:1px solid var(--ln);padding-top:14px;margin-top:16px}#netForm .bar{margin-top:10px}#netMsg{overflow-wrap:anywhere}
+    @media(max-width:860px){.overview h1,.sl.head{display:none}.sl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px}.sl .channels{grid-column:1/3}.sl .actions{grid-column:3}.sl .actions button{min-height:36px}.tools small{margin-left:0}}
+    @media(max-width:720px){main,header>div{padding-inline:10px}.overview{padding:6px;gap:4px}#stats{grid-template-columns:repeat(4,1fr)}#stats>div{flex-direction:column;gap:1px;padding:0 2px}#stats small{font-size:11px}#stats .num{font-size:14px}#refresh{font-size:12px;padding-inline:5px}.tabs button{font-size:13px;padding:7px 5px;min-height:38px}.bar.pad,#devices>.entry{padding:10px}.tools{padding:0 10px 10px}.tools label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.tools input[type=search]{max-width:none;flex:1 1 120px}.tools select{max-width:116px}.tools small{width:100%}.sl{padding:8px 10px;grid-template-columns:minmax(0,1fr) auto}.sl .channels{grid-column:1/-1;grid-row:2}.sl .actions{grid-column:2;grid-row:3}.sl .copyAddr{grid-column:1;grid-row:3;min-height:36px;font-size:12px;gap:4px;padding:4px}.sl .actions button{font-size:12px;padding-inline:4px}.sl .proto{text-align:right}.sl .proto small{display:inline}.sl .proto b{display:block}.sl small{font-size:11px}}
+    @media(max-width:420px){#stats{grid-template-columns:1fr 1fr;row-gap:3px}#stats>div{flex-direction:row;gap:4px}.overview{padding-inline:3px}.sl .copyAddr svg{display:none}}
   </style>
   <header>
     <div>
@@ -617,15 +647,8 @@
       >
     </section>
     <div id="app" hidden>
-      <div class="bar title">
-        <div>
-          <h1>设备与访问</h1>
-          <p>管理端可访问全部被控设备的服务。被控设备之间默认隔离，需要时单独放行。服务和权限变更会自动下发。</p>
-        </div>
-        <button id="refresh">刷新状态</button>
-      </div>
+      <div class="overview"><h1>设备与访问</h1><section class="stats" id="stats"></section><button id="refresh">刷新状态</button></div>
       <p role="alert" id="stale"></p>
-      <section class="stats" id="stats"></section>
       <div class="tabs" role="tablist" aria-label="管理栏目">
         <button
           type="button"
@@ -675,20 +698,19 @@
           </div>
           <button class="primary" data-op="add">添加设备</button>
         </div>
+        <div class="tools"><input type="search" id="deviceSearch" aria-label="搜索设备" placeholder="设备、服务或端口"><label for="deviceStatus">设备状态</label><select id="deviceStatus"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="error">异常</option><option value="disabled">已停用</option><option value="manager">管理端</option></select><small id="deviceCount" role="status"></small></div>
         <div id="devices"></div>
       </section>
       <section role="tabpanel" id="pane-1" aria-labelledby="tab-1" hidden>
         <div class="bar pad">
           <div>
             <h2>服务列表</h2>
-            <p>
-              访问端本地端口默认随机分配，保存后固定。不同设备的服务端口可以相同。
-            </p>
           </div>
           <button class="primary" data-op="service" id="newSvc">
             添加服务
           </button>
         </div>
+        <div class="tools"><input type="search" id="serviceSearch" aria-label="搜索服务" placeholder="设备、服务或端口"><label for="serviceStatus">服务状态</label><select id="serviceStatus"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="error">异常</option><option value="disabled">已停用</option><option value="ok">TCP 可达</option><option value="pending">待确认</option></select><small id="serviceCount" role="status"></small></div>
         <div id="services"></div>
       </section>
       <section role="tabpanel" id="pane-2" aria-labelledby="tab-2" hidden>
@@ -750,7 +772,11 @@
             <h3>运行参数</h3>
             <p>由 Docker 启动参数控制，仅供查看。</p>
             <dl id="runtime"></dl>
-            <h3>访问策略</h3>
+            <form id="netForm">
+              <h3>管理网段</h3><p>控制面板和管理端的来源 IP，保存即生效。仅支持私有 IPv4 CIDR（/16 至 /32），请保留当前访问来源。不会修改监听地址或路由。</p>
+              <div id="netRows"></div><p id="netMsg" class="err" role="alert"></p>
+              <div class="bar"><button id="addNet" type="button">添加网段</button><div class="row"><button id="cancelNet" type="button" class="quiet">还原</button><button class="primary" id="saveNet">保存网段</button></div></div>
+            </form><hr style="border:0;border-top:1px solid var(--ln);margin:18px 0"><h3>访问策略</h3>
             <p>
               管理端自动可访问全部服务，被控设备之间默认隔离。登录会话最长 72 小时。
             </p>
@@ -857,6 +883,8 @@
       state = null;
       drafting = false;
       $("settingsForm").reset();
+      netDraft=false;netRev="";$("netRows").replaceChildren();$("netMsg").textContent="";$("scope").title="";
+      for(const prefix of ["device","service"]){$(prefix+"Search").value="";$(prefix+"Status").value="all"}
       $("ruleSearch").value = "";
       $("settingsMsg").textContent = "";
       showTab(0, false);
@@ -1059,7 +1087,7 @@
       });
       const overall = udp && s.Status === "ok" ? "registered" : s.Status;
       return `<div class="row channels">${channels.length > 1 ? channels.join("") : badge(overall, "服务 · ")}
-        ${udp ? "<small>UDP 仅显示注册状态，未验证实际可达性。</small>" : ""}</div>`;
+        </div>`;
     }
     const dateTime = new Intl.DateTimeFormat("zh-CN", {
       year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
@@ -1107,14 +1135,70 @@
           ${btn("resetidentity", "重置身份", d.ID, "", true)}</div>
       </details>`;
     }
+    const networks = () => state.Networks || [state.LAN];
+    let netDraft=false, netRev="";
+    function addNetwork(value="") {
+      const row=document.createElement("div");row.className="netRow";
+      row.innerHTML='<input type="text" required maxlength="18" autocomplete="off" placeholder="10.85.40.0/24" aria-label="管理网段 CIDR"><button class="quiet danger" type="button">移除</button>';
+      row.firstChild.value=value;
+      row.lastChild.onclick=()=>{if($("netRows").children.length===1)return say("请至少保留一个网段");row.remove();netDraft=true;$("netMsg").textContent=""};
+      $("netRows").append(row);return row.firstChild;
+    }
+    function fillNetworks(){
+      netDraft=false;netRev=networks().join(",");$("netRows").replaceChildren();networks().forEach(v=>addNetwork(v));$("netMsg").textContent="";
+    }
+    $("addNet").onclick=()=>{if($("netRows").children.length>=32)return say("最多 32 个网段");netDraft=true;addNetwork().focus()};
+    $("cancelNet").onclick=fillNetworks;
+    $("netForm").oninput=()=>{netDraft=true;$("netMsg").textContent=""};
+    $("netForm").onsubmit=async e=>{
+      e.preventDefault();if(!state)return;
+      const values=Array.from($("netRows").querySelectorAll("input"),n=>n.value.trim());
+      if(values.join(",")===netRev)return say("网段没有变化");
+      if(!confirm("保存后立即生效。移出范围的管理端会断开，新增网段仍需凭据才能访问。确认保存？"))return;
+      const form=$("netForm");form.querySelectorAll("button,input").forEach(n=>n.disabled=true);
+      try{await api("edit",{Op:"networks",Networks:values,Revision:netRev});netDraft=false;netRev="";await load();say("管理网段已保存")}catch(err){$("netMsg").textContent=err.message}finally{form.querySelectorAll("button,input").forEach(n=>n.disabled=false)}
+    };
+    function matches(d,s,prefix){
+      const filter=$(prefix+"Status").value, query=$(prefix+"Search").value.trim().toLowerCase();
+      const list=s?[s]:d.Services;
+      const text=[d.Label,d.ID,d.Info?.IP,...list.flatMap(x=>[x.Name,x.Protocol,x.Tunnel,x.Port,`127.0.0.1:${x.Bind}`])].join(" ").toLowerCase();
+      const error=list.some(x=>["unreachable","publish_failed"].includes(x.Status))||(!s&&d.Info?.Sync==="failed");
+      const status={all:true,online:d.Online&&!d.Disabled,offline:!d.Online&&!d.Disabled,disabled:d.Disabled,error,ok:s?.Status==="ok",pending:["pending","unknown"].includes(s?.Status),manager:d.LAN};
+      return status[filter]&&text.includes(query);
+    }
+    for(const prefix of ["device","service"]){
+      $(prefix+"Status").onchange=$(prefix+"Search").oninput=()=>{if(state)render()};
+    }
+    $("services").addEventListener("click",async e=>{
+      const b=e.target.closest("[data-copy]");if(!b)return;
+      const addr=b.dataset.copy;
+      try{await navigator.clipboard.writeText(addr);say("已复制 "+addr)}catch{
+        const range=document.createRange();range.selectNodeContents(b);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);
+        let ok=false;try{ok=document.execCommand("copy")}catch{}say(ok?"已复制 "+addr:"地址已选中，请手动复制");
+      }
+    });
+    function renderServices(D,canAdd){
+      const all=D.flatMap(d=>d.Services.map(s=>({d,s}))), rows=all.filter(({d,s})=>matches(d,s,"service"));
+      $("serviceCount").textContent=`${rows.length} / ${all.length} 项`;
+      const head='<div class="sl head"><span>设备 / 服务</span><span>协议 / 目标端口</span><span>访问地址 · 点击复制</span><span>服务状态</span><span style="text-align:right">操作</span></div>';
+      $("services").innerHTML=rows.length?head+rows.map(({d,s})=>{
+        const addr=`127.0.0.1:${s.Bind}`;
+        return `<div class="entry sl"><div title="${esc(d.ID)}"><h3>${name(d)}</h3><small><i class="dot ${d.Online&&!d.Disabled?'on':''}"></i>${d.Disabled?'停用':d.Online?'在线':'离线'} · <span>${esc(s.Name)}</span></small></div>
+        <div class="proto"><b>${esc(s.Protocol.toUpperCase())}</b><small>${esc(s.Tunnel.toUpperCase())} :${esc(s.Port)}</small></div>
+        <button type="button" class="copyAddr" data-copy="${esc(addr)}" aria-label="复制 ${esc(addr)}" title="点击复制访问地址">${esc(addr)}<svg aria-hidden="true" width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M12 4V3Q12 2 11 2H3Q2 2 2 3V11Q2 12 3 12H4"/></svg></button>
+        ${availability(s)}<div class="actions">${d.Disabled?"":btn("update","编辑服务",d.ID,s.Name)}${btn("drop","移除",d.ID,s.Name,true)}</div></div>`;
+      }).join("")+(rows.some(({s})=>s.Tunnel.includes("sudp"))?'<small style="display:block;padding:7px 15px;border-top:1px solid var(--ln)">UDP 仅显示注册状态，未验证实际可达性。</small>':""):
+        `<div class="empty">${all.length?"没有符合筛选条件的服务":canAdd?"尚未添加服务":"请先添加被控设备"}</div>`;
+    }
     function renderMore() {
+      if(!netDraft&&netRev!==networks().join(","))fillNetworks();
       const { Runtime: rt, Devices: D } = state;
       if (!drafting) fillSettings();
       const address = (a, p) => (a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`);
       $("runtime").innerHTML = [
         ["默认接入", address(rt.DefaultHost, rt.DefaultPort)],
         ["面板地址", rt.Admin],
-        ["管理网段", state.LAN],
+
       ]
         .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`)
         .join("");
@@ -1124,20 +1208,14 @@
       );
       const canAdd = D.some((d) => !d.LAN && !d.Disabled);
       $("newSvc").disabled = !canAdd;
-      $("services").innerHTML =
-        D.flatMap((d) =>
-          d.Services.map(
-            (s) =>
-              `<div class="entry bar"><div><div class="row"><h3>${esc(s.Name)}</h3><b>${name(d)}</b><small>${esc(d.ID)}</small><span class="tag ${d.Disabled ? "gray" : ""}">${d.Disabled ? "设备停用" : d.Online ? "设备在线" : "设备离线"}</span></div><div class="row serviceLine"><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small><code>127.0.0.1:${esc(s.Bind)} → ${esc(d.ID)}:${esc(s.Port)}</code></div>${availability(s)}</div><div class="actions">${d.Disabled ? "" : btn("update", "编辑服务", d.ID, s.Name)}${btn("drop", "移除", d.ID, s.Name, true)}</div></div>`,
-          ),
-        ).join("") ||
-        `<div class="empty"><h3>还没有服务</h3><p>${canAdd ? "添加后管理端即可访问。" : "请先在「设备」中添加或启用被控端。"}</p></div>`;
+      renderServices(D,canAdd);
       renderRules();
     }
 
     function render() {
       let { Devices: D, Rules: R } = state;
-      $("scope").textContent = state.LAN;
+      $("scope").textContent = networks().length>1?`${networks().length} 个管理网段`:state.LAN;
+      $("scope").title=networks().join("、");
       $("stats").innerHTML = [
         ["在线设备", D.filter((d) => d.Online).length + " / " + D.length],
         ["已配置服务", D.reduce((n, d) => n + d.Services.length, 0)],
@@ -1150,13 +1228,16 @@
         .join("");
       const focus = document.activeElement;
       const expanded = new Set(Array.from($("devices").querySelectorAll("details[open]"), el => el.dataset.id));
+      const shown = D.filter(d=>matches(d,null,"device"));
+      $("deviceCount").textContent=`${shown.length} / ${D.length} 台`;
       $("devices").innerHTML =
-        D.map(
+        shown.map(
           (d) =>
             `<div class="entry"><div class="bar"><div class="row"><h3>${name(d)}</h3>${d.Custom ? `<span class="tag">独立配置</span>` : ""}${d.Label ? `<code>${esc(d.ID)}</code>` : ""}<span class="tag ${d.Disabled ? "red" : d.Online ? "" : "gray"}">${d.Disabled ? "已停用" : d.Online ? "在线" : "离线"}</span><small>${d.LAN ? "局域网管理端 · 仅访问" : "被控端 · 可发布服务"}</small></div><div class="actions">${!d.LAN && !d.Disabled ? btn("service", "添加服务", d.ID) : d.LAN && !d.Disabled ? btn("publisher", "改为被控端", d.ID) : ""}${!d.Disabled ? btn("config", "编辑配置", d.ID) + btn("profile", "导出", d.ID) : ""}${btn("device", "编辑设备", d.ID)}${d.Disabled ? btn("enable", "启用", d.ID) : btn("disable", "停用", d.ID)}${btn("remove", "删除", d.ID, "", true)}</div></div>${deviceDetails(d, expanded.has(d.ID))}</div>`,
         ).join("") ||
-        '<div class="empty"><h3>还没有接入设备</h3><p>先添加设备，再给被控设备添加服务。</p></div>';
+        (D.length?'<div class="empty">没有符合筛选条件的设备</div>': '<div class="empty"><h3>还没有接入设备</h3><p>先添加设备，再给被控设备添加服务。</p></div>');
       renderMore();
+      if(focus?.dataset.copy&&!focus.isConnected)Array.from($("services").querySelectorAll("[data-copy]")).find(el=>el.dataset.copy===focus.dataset.copy)?.focus({preventScroll:true});
       // Polling changes counters frequently; keep keyboard focus on the same action.
       if (focus && !focus.isConnected && focus.closest("[data-id]")) {
         const selector = focus.matches("summary") ? "details > summary" : "button[data-op]";

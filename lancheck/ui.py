@@ -49,9 +49,24 @@ def check_device_ui(browser):
     kick.click(); page.locator('#save').click(); page.locator('dialog').wait_for(state='hidden')
     assert edits == [{'Op':'kick','ID':'pc'}]
     page.locator('#tab-1').click()
+    page.get_by_label('服务状态',exact=True).select_option('offline')
+    assert not page.locator('#services .entry').count()
+    page.get_by_label('服务状态',exact=True).select_option('error')
+    assert page.locator('#services .entry').count()==1
+    page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async v=>{window.copied=v}}})")
+    page.locator('#services [data-copy]').press('Enter')
+    assert page.evaluate('window.copied')=='127.0.0.1:21555'
     text = page.locator('#services').inner_text()
     assert '不可达' in text and '已注册' in text and '未验证' in text
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth') and not errors, errors
+    page.set_viewport_size({'width':1100,'height':740})
+    assert page.locator('#pane-1').bounding_box()['y']<185
+    assert page.locator('#services .entry').first.bounding_box()['height']<80
+    page.screenshot(path=sys.argv[2]+'/compact.png')
+    page.locator('#serviceSearch').fill('not-found');assert page.locator('#services .entry').count()==0
+    page.locator('#serviceSearch').fill('21555');assert page.locator('#services .entry').count()==1
+    page.locator('#tab-0').click();page.get_by_label('设备状态',exact=True).select_option('offline');assert not page.locator('#devices .entry').count()
+    page.get_by_label('设备状态',exact=True).select_option('online');assert page.locator('#devices .entry').count()==1
     page.close()
     print('Device details, refresh, escaping, kick and dual-channel statuses OK')
 
@@ -81,6 +96,9 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
         assert [t.strip() for t in page.get_by_role('tab').all_text_contents()]==tabs,page.get_by_role('tab').all_text_contents()
         tab(0);page.keyboard.press('End');page.locator('#settingsForm').wait_for();page.locator('#endpoint').fill('edge.example.org');page.locator('#endpointPort').fill('10443');tab(1);tab(3);assert page.locator('#endpointPort').input_value()=='10443'
         click('保存设置');page.get_by_text('edge.example.org:10443',exact=True).wait_for();page.reload();page.locator('#settingsForm').wait_for();assert page.locator('#endpoint').input_value()=='edge.example.org'
+        page.locator('#addNet').click();page.locator('#netRows input').last.fill('10.87.1.0/24');page.once('dialog',lambda d:d.accept());page.locator('#saveNet').click()
+        page.wait_for_function("state.Networks?.includes('10.87.1.0/24')");page.reload();page.locator('#netRows input').nth(1).wait_for();assert page.locator('#netRows input').nth(1).input_value()=='10.87.1.0/24'
+        page.locator('#netRows button').last.click();page.once('dialog',lambda d:d.accept());page.locator('#saveNet').click();page.wait_for_function('state.Networks.length===1')
         page.screenshot(path=sys.argv[2]+'/settings.png',full_page=True);tab(0)
         for id in ('pc','phone'):
             click('添加设备');assert not page.locator('[name=ID]').count(),'manual device ID';fill('Label',id)

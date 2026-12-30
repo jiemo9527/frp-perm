@@ -24,6 +24,7 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
 func randomSecret() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToString(b) }
 
 type Gate struct {
+	networks     []netip.Prefix
 	tickets      map[string]ticket
 	ca           tls.Certificate
 	mu           sync.Mutex
@@ -40,6 +41,8 @@ type Gate struct {
 	owners       map[string]string
 }
 type Edit struct {
+	Networks                                       []string
+	source                                         string
 	Text, Revision                                 string
 	runtime                                        runtimeInfo
 	Previous                                       string
@@ -64,14 +67,6 @@ func validEndpoint(s string) bool {
 		}
 	}
 	return true
-}
-func (g *Gate) Local(remote string) bool {
-	a, err := netip.ParseAddrPort(remote)
-	if err != nil {
-		return false
-	}
-	ip := a.Addr().Unmap()
-	return ip.IsLoopback() || (ip.IsPrivate() && ip.Is4() && g.LAN.Contains(ip))
 }
 
 // Select while holding the policy lock. The visitor host itself may have unrelated listeners.
@@ -110,6 +105,21 @@ func (g *Gate) Apply(e Edit) error {
 	r := Rule{e.From, e.Target}
 	idx := slices.Index(next.Rules, r)
 	switch e.Op {
+	case "networks":
+		nets, err := parseNetworks(e.Networks)
+		if err != nil {
+			return err
+		}
+		if !g.localLocked(e.source) || !allowedSource(e.source, nets) {
+			return errors.New("请保留当前访问 IP 所在的管理网段，避免将自己锁在面板外")
+		}
+		if e.Revision != "" && e.Revision != strings.Join(g.networksLocked(), ",") {
+			return errors.New("管理网段已被修改，请刷新后再试")
+		}
+		next.Networks = make([]string, len(nets))
+		for i, n := range nets {
+			next.Networks[i] = n.String()
+		}
 	case "settings":
 		if (e.Endpoint != "" || e.Port != 0) && (!validEndpoint(e.Endpoint) || e.Port < 1 || e.Port > 65535) {
 			return errors.New("请填写域名或 IP（不含协议和端口），端口范围 1–65535")
@@ -296,6 +306,10 @@ func (g *Gate) Apply(e Edit) error {
 		return err
 	}
 	g.st = next
+	if e.Op == "networks" {
+		g.networks, _ = parseNetworks(next.Networks)
+		g.restrictManagersLocked()
+	}
 	disconnect := reconnect || e.Op == "disable" || e.Op == "remove"
 	if disconnect {
 		delete(g.tickets, e.ID)
