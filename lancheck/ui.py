@@ -1,0 +1,99 @@
+"""Use isolated local data and an ephemeral browser. Never open the user's browser profile."""
+import subprocess,sys,tempfile,time,socket,urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+def free():
+    with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
+with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
+    port=free();url=f'http://127.0.0.1:{port}';data=Path(d)
+    p=subprocess.Popen([sys.argv[1],'-admin',f'127.0.0.1:{port}','-port',str(free()),'-data',d],cwd=d,stdout=subprocess.DEVNULL)
+    try:
+        b=pw.chromium.launch(channel='msedge');page=b.new_page(viewport={'width':1040,'height':860});page.set_default_timeout(3500)
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto(url)
+        def click(name):page.get_by_role('button',name=name,exact=True).first.click()
+        def fill(name,val):page.locator('dialog [name='+name+']').fill(val)
+        def check():assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.locator('#file').set_input_files(data/'admin.key')
+        page.locator('#app').wait_for();page.reload();page.locator('#app').wait_for()
+        assert (data/'admin.key').read_text().strip() not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
+        tabs=['设备','服务','访问规则','系统设置']
+        def tab(i):
+            x=page.get_by_role('tab',name=tabs[i],exact=True);x.click();assert x.get_attribute('aria-selected')=='true';check()
+        assert [t.strip() for t in page.get_by_role('tab').all_text_contents()]==tabs,page.get_by_role('tab').all_text_contents()
+        tab(0);page.keyboard.press('End');page.locator('#settingsForm').wait_for();page.locator('#endpoint').fill('edge.example.org');page.locator('#endpointPort').fill('10443');tab(1);tab(3);assert page.locator('#endpointPort').input_value()=='10443'
+        click('保存设置');page.get_by_text('edge.example.org:10443',exact=True).wait_for();page.reload();page.locator('#settingsForm').wait_for();assert page.locator('#endpoint').input_value()=='edge.example.org'
+        page.screenshot(path=sys.argv[2]+'/settings.png',full_page=True);tab(0)
+        for id in ('pc','phone'):
+            click('添加设备');assert not page.locator('[name=ID]').count(),'manual device ID';fill('Label',id)
+            if id=='pc':page.locator('[name=LAN]').check()
+            click('保存设备');page.locator('dialog').wait_for(state='hidden')
+        def row(label):return page.locator('#devices .entry').filter(has=page.get_by_role('heading',name=label,exact=True))
+        def action(label,op):return row(label).locator('[data-op='+op+']')
+        action('pc','publisher').wait_for();pc=action('pc','profile').get_attribute('data-id');phone=action('phone','profile').get_attribute('data-id');assert pc!=phone and pc!='pc'
+        action('pc','device').click();fill('Label','desktop');click('保存设备');action('desktop','publisher').wait_for()
+        action('desktop','device').click();page.locator('#role').select_option('client');click('确认切换角色');page.locator('dialog').wait_for(state='hidden');action('desktop','service').wait_for()
+        action('desktop','device').click();page.locator('#role').select_option('lan');click('确认切换角色');action('desktop','publisher').wait_for()
+        click('改为被控端');click('确认转换');action('desktop','service').click()
+        opts=page.locator('dialog select[name=Protocol] option').all_text_contents()
+        assert opts==['TCP','UDP','TCP + UDP','HTTP','HTTPS','WebSocket','WebSocket TLS'],opts
+        fill('Port','3389');fill('Bind','1001');fill('Service','custom-1')
+        for proto in ['tcp','udp','http','https','ws','wss','tcp+udp']:
+            page.get_by_label('协议类型',exact=True).select_option(proto)
+            if proto=='tcp+udp':assert 'SUDP' in page.locator('#tunnel').inner_text()
+            assert ('SUDP' if proto=='udp' else 'STCP') in page.locator('#tunnel').inner_text()
+            assert [page.locator('[name='+n+']').input_value() for n in ('Service','Port','Bind')]==['custom-1','3389','1001']
+        print('Protocol-only options and unchanged manual inputs OK')
+        assert page.locator('[name=Port]').input_value()=='3389';assert page.locator('[name=Service]').input_value()=='custom-1'
+        assert 'STCP' in page.locator('dialog').inner_text();fill('Bind','1001');assert '127.0.0.1:1001' in page.locator('dialog').inner_text();assert not page.locator('[name=LocalOnly]').count();click('保存服务')
+        tab(1);page.locator('#services .entry').wait_for();assert 'custom-1' in page.locator('#services').inner_text();tab(2);click('新增规则');page.locator('[name=From]').select_option(phone);click('确认放行');page.locator('[data-op=revoke]').wait_for();check()
+        assert page.locator('[data-op=revoke]').count()==1 and 'STCP' in page.locator('#rules').inner_text() and 'SUDP' in page.locator('#rules').inner_text()
+        page.screenshot(path=sys.argv[2]+'/ui.png',full_page=True)
+        page.locator('#ruleSearch').fill('nosuchservice');assert not page.locator('[data-op=revoke]').is_visible();page.locator('#ruleSearch').fill('custom-1');assert page.locator('[data-op=revoke]').is_visible();tab(0)
+        assert row('desktop').get_by_role('button',name='导出',exact=True).count()==1 and not page.locator('[data-op=lite]').count(),'expected a single export action'
+        import zipfile,tomllib,re
+        action('desktop','profile').click();assert page.locator('#save').is_disabled() and page.locator('dialog').is_visible()
+        page.keyboard.press('Escape');assert not page.locator('dialog').is_visible()
+        action('desktop','profile').click();page.get_by_label('Windows x64',exact=True).check();page.get_by_label('Android APK',exact=True).check()
+        with page.expect_download(timeout=20000) as info:click('下载 ZIP')
+        assert re.fullmatch(r'desktop_[0-9]{8}_[0-9]{6}\.zip',info.value.suggested_filename),info.value.suggested_filename
+        with zipfile.ZipFile(info.value.path()) as z:
+            assert {'Windows/frpc.exe','Windows/启动.cmd','Windows/停止.cmd','frpc.toml','Android/FRP-WADB.apk'}<=set(z.namelist()) and z.testzip() is None
+            assert not any(n.startswith(('macOS/','Linux/','iOS/')) for n in z.namelist())
+            cfg=tomllib.loads(z.read('frpc.toml').decode())
+        print('modal, cancel, multi-select, filename OK')
+        assert cfg['serverAddr']=='edge.example.org' and cfg['serverPort']==10443
+        assert cfg['metadatas']=={'managed':'1'} and 'proxies' not in cfg and 'visitors' not in cfg;print('Export holds identity only OK')
+        action('desktop','config').click();editor=page.locator('#toml');editor.wait_for();text=editor.input_value();assert 'edge.example.org' in text and '[[' not in page.locator('#managed').input_value()
+        editor.fill(text+'\ntransport.tls.enable = false');click('保存配置');page.locator('#invalid:not(:empty)').wait_for();assert editor.is_visible()
+        page.set_viewport_size({'width':360,'height':740});check();assert page.evaluate('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth')
+        editor.fill(text.replace('edge.example.org','private.example.org').replace('10443','6060').replace('info','warn'));page.screenshot(path=sys.argv[2]+'/editmobile.png');click('保存配置');page.locator('dialog').wait_for(state='hidden');page.reload();action('desktop','config').click();assert 'private.example.org' in editor.input_value();page.keyboard.press('Escape');page.set_viewport_size({'width':1040,'height':860})
+        action('desktop','profile').click();page.get_by_label('Android APK',exact=True).check()
+        with page.expect_download(timeout=20000) as dl:click('下载 ZIP')
+        with zipfile.ZipFile(dl.value.path()) as z:
+            cfg=tomllib.loads(z.read('frpc.toml').decode());assert cfg['serverAddr']=='private.example.org' and cfg['serverPort']==6060 and cfg['log']['level']=='warn' and cfg['transport']['tls']['enable']
+            with tempfile.TemporaryDirectory() as tmp:
+                z.extractall(tmp);client=Path(__file__).resolve().parents[1]/'bin'/'frpc.exe'
+                if client.is_file():subprocess.run([str(client),'verify','-c','frpc.toml'],cwd=tmp,check=True,capture_output=True);print('frpc verify on re-exported config OK')
+        action('desktop','config').click();click('恢复默认');click('保存配置');page.locator('dialog').wait_for(state='hidden');action('desktop','config').click();assert 'edge.example.org' in editor.input_value();click('取消')
+        tab(1);click('编辑服务');assert page.locator('dialog [name=Bind]').input_value()=='1001';fill('Bind','16009');click('保存修改');page.get_by_text('127.0.0.1:16009',exact=False).first.wait_for();tab(2);assert '16009' in page.locator('#rules').inner_text();tab(1)
+        print('device edit, TOML validation/load/save/reset, bind edit with preserved rule OK')
+        for owner,bind in [(pc,'16001'),(phone,'16002')]:
+            page.locator('#newSvc').click();page.get_by_label('被控设备',exact=True).select_option(owner);fill('Service','shared');fill('Port','6000');fill('Bind','16001')
+            if owner==phone:assert not page.locator('[name=Bind]').evaluate('(e)=>e.checkValidity()')
+            fill('Bind',bind);click('保存服务');page.locator('#services').get_by_text('127.0.0.1:'+bind,exact=False).wait_for()
+        assert page.locator('#services .entry').count()==3
+        import re
+        page.locator('#newSvc').click();fill('Service','auto-test');fill('Port','6000');page.locator('#protocol').select_option('tcp+udp');assert page.locator('[name=Bind]').input_value()=='' and page.locator('[name=Bind]').evaluate('e=>e.checkValidity()'),'random default required'
+        click('保存服务');auto=page.locator('#services .entry').filter(has_text='auto-test');auto.wait_for();port=re.search(r'127\.0\.0\.1:(2[0-9]{4})',auto.inner_text())[1];assert ':6000' in auto.inner_text()
+        page.reload();auto.wait_for();auto.get_by_text('编辑服务').click();assert page.locator('[name=Bind]').input_value()==port;click('重新随机');assert page.locator('[name=Bind]').input_value()=='';click('保存修改');page.locator('dialog').wait_for(state='hidden');page.locator('#services').get_by_text('127.0.0.1:'+port,exact=False).wait_for(state='detached');assert ':6000' in auto.inner_text();print('Auto bind persisted, reroll preserved :6000 OK')
+        print('Service tab: two 6000 ports plus conflict warning OK')
+        entry=page.locator('#services .entry').filter(has_text='127.0.0.1:16002');entry.get_by_text('编辑服务').click();fill('Service','second');fill('Port','6002');page.locator('#protocol').select_option('udp');click('保存修改');page.locator('#services').get_by_text('second',exact=True).wait_for();assert 'SUDP' in entry.inner_text() and ':6002' in entry.inner_text()
+        tab(0);action('desktop','device').click();assert page.locator('#role').is_disabled();fill('Label','desktop-2');click('保存设备');action('desktop-2','service').wait_for();print('Existing services: rename, UDP + port change and role guards OK')
+        tab(3);click('填入默认值');click('保存设置');page.locator('#exportInfo').get_by_text('127.0.0.1:',exact=False).wait_for()
+        page.set_viewport_size({'width':360,'height':740});check()
+        for i in [3,0,1,2]:tab(i)
+        page.screenshot(path=sys.argv[2]+'/mobile.png',full_page=True);click('撤销');click('确认撤销');page.locator('[data-op=revoke]').wait_for(state='detached');check()
+        tab(1);custom=page.locator('#services .entry').filter(has_text='custom-1');assert not custom.get_by_text('仅管理端').count();tab(0);click('停用');click('确认停用');page.get_by_role('button',name='启用',exact=True).wait_for();click('退出');page.locator('#login').wait_for();page.reload();page.wait_for_load_state('networkidle');assert page.locator('#login').is_visible() and not errors,errors
+        print('UI OK: device, service, grant, profile zip, revoke, disable, logout, 360/1040px');b.close()
+    finally:p.terminate();p.wait(6)

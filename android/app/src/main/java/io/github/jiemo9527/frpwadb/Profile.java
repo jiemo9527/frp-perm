@@ -1,0 +1,64 @@
+package io.github.jiemo9527.frpwadb;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.*;
+import java.util.zip.*;
+import org.json.JSONObject;
+
+// Reads identity and server address from an exported ZIP. Services and ports are pushed by the
+// server after login. Only parsed values are reused, never raw TOML from the file.
+final class Profile {
+ private static final List<String> FILES=Arrays.asList("frpc.toml","ca.crt","client.crt","client.key");
+ private static final Pattern LINE=Pattern.compile("([A-Za-z.]+) = (?:\"([^\"\\\\]*)\"|([0-9]+|true|false))");
+ final String id,host,token,ca,cert,key; final int port;
+ final byte[] raw;
+ static byte[] limit(InputStream in,int max)throws IOException{
+  ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[4096];int n;
+  while((n=in.read(b))!=-1){if(out.size()+n>max)throw new IOException("配置文件过大");out.write(b,0,n);}return out.toByteArray();
+ }
+ private static String text(byte[] b){return new String(b,StandardCharsets.UTF_8);}
+ static Profile read(InputStream source)throws Exception{
+  if(source==null)throw new IOException("无法打开文件");
+  Map<String,String> found=new HashMap<>();int entries=0;
+  try(ZipInputStream zip=new ZipInputStream(new BufferedInputStream(source))){
+   // Stop as soon as all four are present, the clients behind them are large.
+   for(ZipEntry e;found.size()<4&&entries++<64&&(e=zip.getNextEntry())!=null;){
+    String name=e.getName();name=name.substring(name.lastIndexOf('/')+1);
+    if(!e.isDirectory()&&FILES.contains(name)&&!found.containsKey(name))found.put(name,text(limit(zip,65536)));
+   }
+  }
+  if(entries<=1)throw new IOException("这不是 ZIP 文件，请选择面板导出的完整 ZIP");
+  if(found.size()<4)throw new IOException("ZIP 里缺少设备配置，请在面板重新导出");
+  Map<String,String> cfg=new HashMap<>();
+  for(String l:found.get("frpc.toml").split("\r?\n")){Matcher m=LINE.matcher(l.trim());if(m.matches())cfg.put(m.group(1),m.group(2)!=null?m.group(2):m.group(3));}
+  if(!"1".equals(cfg.get("metadatas.managed")))throw new IOException("这是旧版导出包，请在面板重新导出");
+  JSONObject o=new JSONObject();
+  o.put("id",cfg.get("user")).put("host",cfg.get("serverAddr")).put("port",cfg.get("serverPort")).put("token",cfg.get("auth.token"));
+  o.put("ca",found.get("ca.crt")).put("cert",found.get("client.crt")).put("key",found.get("client.key"));
+  return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
+ static Profile restore(byte[] saved)throws Exception{return new Profile(saved);}
+ private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("配置内容不完整，请在面板重新导出");}
+ private static String pem(JSONObject o,String k,String kind)throws Exception{
+  String s=o.optString(k);require(s.startsWith("-----BEGIN "+kind+"-----\n")&&s.endsWith("-----END "+kind+"-----\n")&&s.length()<16384);return s;
+ }
+ private Profile(byte[] b)throws Exception{
+  JSONObject o=new JSONObject(text(b));raw=b;
+  id=o.optString("id");host=o.optString("host");port=o.optInt("port");token=o.optString("token");
+  require(id.matches("[a-z][a-z0-9_-]{0,30}")&&host.matches("[A-Za-z0-9.:-]{1,253}")&&port>0&&port<=65535&&token.matches("[a-f0-9]{64}"));
+  ca=pem(o,"ca","CERTIFICATE");cert=pem(o,"cert","CERTIFICATE");key=pem(o,"key","PRIVATE KEY");
+ }
+ String client(String ip){
+  if(!ip.matches("[0-9A-Fa-f:.]+"))throw new IllegalArgumentException();
+  return "serverAddr = \""+ip+"\"\nserverPort = "+port+"\nuser = \""+id+"\"\nauth.token = \""+token+"\"\nmetadatas.managed = \"1\"\n"+
+   "loginFailExit = true\nlog.level = \"info\"\nlog.disablePrintColor = true\ntransport.dialServerTimeout = 10\ntransport.tls.enable = true\ntransport.tls.serverName = \"hub.frp.internal\"\n"+
+   "transport.tls.certFile = \"client.crt\"\ntransport.tls.keyFile = \"client.key\"\ntransport.tls.trustedCaFile = \"ca.crt\"\n";
+ }
+ // "managed publish: wadb=127.0.0.1:5001 wadb.udp=127.0.0.1:5001" -> TCP ports by service name.
+ static Map<String,Integer> published(String line){
+  Map<String,Integer> out=new LinkedHashMap<>();int at=line.indexOf("managed publish: ");if(at<0)return null;
+  Matcher m=Pattern.compile("(?<![^ ])([a-z][a-z0-9_-]{0,30})=127\\.0\\.0\\.1:(\\d{1,5})(?= |$)").matcher(line.substring(at+17));
+  while(m.find())out.put(m.group(1),Integer.parseInt(m.group(2)));return out;
+ }
+}

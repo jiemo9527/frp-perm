@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>FRP · 设备与访问</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f3f5f7;
+      color: #162e37;
+      font:
+        14px/1.6 system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+      --t: #066c61;
+      --ln: #dfe6e9;
+      --sub: #596d78;
+    }
+    main,
+    header > div {
+      max-width: 1060px;
+      padding: 0 24px;
+      margin: auto;
+    }
+    header {
+      background: #102e39;
+      color: #fff;
+    }
+    header > div,
+    .row,
+    .bar,
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header > div {
+      min-height: 66px;
+    }
+    header b {
+      letter-spacing: 2px;
+      font-size: 18px;
+    }
+    header small {
+      color: #a4c2c9;
+    }
+    .grow {
+      flex: 1;
+    }
+    .bar {
+      justify-content: space-between;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: 0.5px;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    p,
+    small,
+    .sub {
+      color: var(--sub);
+    }
+    small {
+      font-size: 12px;
+    }
+    code,
+    .num {
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    code {
+      overflow-wrap: anywhere;
+    }
+    button,
+    input,
+    select {
+      color: inherit;
+      font: inherit;
+      line-height: 1.5;
+      background: white;
+      border-radius: 7px;
+      border: 1px solid #ccd8dd;
+      padding: 8px 13px;
+    }
+    button {
+      font-size: 13px;
+      cursor: pointer;
+      font-weight: 550;
+      transition: background 0.15s;
+    }
+    button:hover {
+      background: #edf4f6;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    button.primary {
+      background: var(--t);
+      border-color: var(--t);
+      color: white;
+    }
+    button.primary:hover {
+      background: #06554f;
+    }
+    button.quiet {
+      border: none;
+      background: none;
+      color: var(--t);
+      padding: 7px 6px;
+    }
+    button.danger {
+      color: #ad3826;
+    }
+    button.quiet:hover {
+      background: #f2f6f6;
+    }
+    header button {
+      color: #fff;
+      background: #ffffff12;
+      border-color: #ffffff38;
+    }
+    header button:hover {
+      background: #ffffff20;
+    }
+    :focus-visible {
+      outline: 3px solid #39aeaf;
+      outline-offset: 3px;
+    }
+    main {
+      padding-block: 34px 70px;
+    }
+    section,
+    dialog {
+      background: white;
+      border: 1px solid var(--ln);
+      border-radius: 14px;
+      box-shadow: 0 3px 5px #15333d04;
+    }
+    section {
+      margin-top: 20px;
+    }
+    .pad {
+      padding: 20px 22px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 20px 0;
+    }
+    .stats > div {
+      padding: 0 24px;
+      border-left: 1px solid var(--ln);
+    }
+    .stats > div:first-child {
+      border: none;
+    }
+    .num {
+      display: block;
+      font-size: 27px;
+      line-height: 1.35;
+      font-weight: 600;
+    }
+    .entry {
+      border-top: 1px solid var(--ln);
+      padding: 16px 22px;
+      overflow-wrap: anywhere;
+    }
+    .tag {
+      display: inline-block;
+      font-weight: 500;
+      color: #066155;
+      background: #dff5ec;
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 12px;
+    }
+    .gray {
+      color: #586571;
+      background: #eef2f5;
+    }
+    .red {
+      background: #faeee9;
+      color: #a14534;
+    }
+    .svc {
+      background: #f5f7f8;
+      border-radius: 7px;
+      padding: 5px 12px;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    .arrow {
+      font-size: 20px;
+      color: var(--t);
+    }
+    .empty {
+      border-top: 1px dashed var(--ln);
+      padding: 25px 20px;
+      text-align: center;
+    }
+    .empty p {
+      margin-top: 4px;
+    }
+    .actions {
+      gap: 5px;
+    }
+    .title p,
+    .pad p {
+      margin-top: 5px;
+      font-size: 13px;
+    }
+    .notice {
+      margin-top: 18px;
+      font-size: 13px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      display: inline-block;
+      background: #5df0be;
+      border-radius: 50%;
+    }
+    dialog {
+      width: min(450px, 94vw);
+      padding: 24px;
+      color: inherit;
+    }
+    dialog::backdrop {
+      background: #0b283e72;
+    }
+    dialog h2 {
+      font-size: 20px;
+      margin-bottom: 15px;
+    }
+    label {
+      display: block;
+      margin: 13px 0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    input:not([type="checkbox"]),
+    select {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+      min-width: 0;
+      font-weight: 400;
+      font-size: 14px;
+    }
+    input[type="checkbox"] {
+      accent-color: var(--t);
+      vertical-align: middle;
+      width: 17px;
+      height: 17px;
+    }
+    dialog footer {
+      margin-top: 22px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    dialog p {
+      font-size: 13px;
+    }
+    .err {
+      color: #b1382d;
+      margin-top: 10px;
+    }
+    #login {
+      max-width: 430px;
+      margin: 7vh auto 0;
+      padding: 30px;
+    }
+    #login h1 {
+      margin: 15px 0 5px;
+    }
+    #login button {
+      width: 100%;
+      padding: 11px;
+      margin-top: 10px;
+    }
+    #login .lead {
+      font: 600 12px monospace;
+      color: var(--t);
+      letter-spacing: 2px;
+    }
+    #login input {
+      padding: 10px;
+    }
+    #login p {
+      font-size: 13px;
+      margin-bottom: 16px;
+    }
+    #login details {
+      margin-top: 20px;
+      font-size: 13px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    #toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #15333d;
+      color: white;
+      box-shadow: 0 6px 24px #142b4430;
+      border-radius: 9px;
+      padding: 11px 18px;
+      width: max-content;
+      max-width: 90vw;
+    }
+    #stale {
+      color: #ad3826;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 680px) {
+      main,
+      header > div {
+        padding-inline: 15px;
+      }
+      main {
+        padding-top: 24px;
+      }
+      .pad,
+      .entry {
+        padding: 15px;
+      }
+      .stats {
+        grid-template-columns: 1fr 1fr;
+        row-gap: 18px;
+      }
+      .stats > div:nth-child(3) {
+        border: 0;
+      }
+      .stats > div {
+        padding-inline: 18px;
+      }
+      #login {
+        padding: 21px;
+        margin-top: 4vh;
+      }
+      .num {
+        font-size: 23px;
+      }
+      .actions {
+        width: 100%;
+      }
+      h1 {
+        font-size: 23px;
+      }
+      .bar {
+        gap: 8px;
+      }
+      header small {
+        display: none;
+      }
+      .svc .row {
+        gap: 5px;
+      }
+    }
+    [hidden] {
+      display: none !important;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin: 22px 0 0;
+      border-bottom: 1px solid #ccd9dc;
+      overflow-x: auto;
+    }
+    .tabs button {
+      background: none;
+      border: none;
+      border-radius: 0;
+      color: var(--sub);
+      font-weight: 600;
+      font-size: 15px;
+      flex: none;
+      padding: 12px 18px;
+      border-bottom: 3px solid transparent;
+      outline-offset: -3px;
+    }
+    .tabs button:hover {
+      background: #e5eeee;
+    }
+    .tabs button[aria-selected="true"] {
+      border-color: var(--t);
+      color: var(--t);
+    }
+    .tabs + section,
+    [role="tabpanel"] {
+      margin-top: 14px;
+    }
+    .settingsGrid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 36px;
+      padding-block: 24px;
+    }
+    .settingsGrid > * {
+      min-width: 0;
+    }
+    .settingsGrid dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 8px;
+      padding: 15px;
+      background: #f4f7f8;
+      border-radius: 8px;
+    }
+    .settingsGrid dt,
+    .filter span {
+      color: var(--sub);
+    }
+    .settingsGrid dd {
+      margin: 0;
+      text-align: right;
+      font:
+        14px/1.6 Consolas,
+        monospace;
+      overflow-wrap: anywhere;
+    }
+    .settingsGrid p,
+    .help {
+      font-size: 13px;
+      margin-top: 6px;
+    }
+    .settingsGrid .row {
+      margin-top: 15px;
+    }
+    .filter {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 20px 16px;
+    }
+    .filter input {
+      max-width: 410px;
+    }
+    .filter span {
+      flex: none;
+      font-size: 13px;
+    }
+    .serviceLine {
+      margin-top: 6px;
+    }
+    .serviceLine code {
+      white-space: normal;
+    }
+    @media (max-width: 720px) {
+      .tabs {
+        gap: 0;
+      }
+      .tabs button {
+        flex: 1 0 auto;
+        font-size: 14px;
+        padding: 11px 6px;
+      }
+      .settingsGrid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+      }
+      .settingsGrid dl {
+        font-size: 13px;
+        padding: 10px;
+      }
+      button {
+        min-height: 44px;
+      }
+      .filter {
+        padding-inline: 12px;
+      }
+      .stats .num {
+        font-size: 21px;
+      }
+    }
+    dialog.configEditor {
+      width: min(660px, calc(100vw - 24px));
+      max-height: 92dvh;
+      overflow: auto;
+      overflow-wrap: anywhere;
+    }
+    dialog textarea {
+      display: block;
+      box-sizing: border-box;
+      max-width: 100%;
+      width: 100%;
+      margin: 6px 0 10px;
+      resize: vertical;
+      border: 1px solid #b9cacc;
+      border-radius: 8px;
+      background: #f6fafa;
+      font:
+        14px/1.65 Consolas,
+        monospace;
+      padding: 10px;
+      color: #123942;
+    }
+    dialog textarea:read-only {
+      color: #54676c;
+    }
+    dialog.configEditor label {
+      margin: 0;
+    }
+    dialog.configEditor .bar,
+    dialog.configEditor details {
+      margin-top: 12px;
+    }
+    dialog.configEditor summary {
+      cursor: pointer;
+      color: var(--t);
+    }
+    dialog h2 {
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 500px) {
+      dialog.configEditor {
+        padding: 16px;
+      }
+      dialog textarea {
+        font-size: 13px;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#68debf"
+        stroke-width="2"
+      >
+        <path d="M4 7h9v7H4zm15 11h9v7h-9zM9 14v8h6m9-4V10h-7" /></svg
+      ><b>FRP</b><small>局域网管理</small><span class="grow"></span
+      ><small id="scope"></small><button id="logout" hidden>退出</button>
+    </div>
+  </header>
+  <main>
+    <section id="login">
+      <div class="lead">LAN / ACCESS</div>
+      <h1>设备与访问</h1>
+      <p>
+        选择管理密钥文件，查看设备并设置互访权限。刷新本标签页无需重新登录，会话最长
+        12 小时，浏览器不保存管理密钥。
+      </p>
+      <input id="file" type="file" hidden /><button class="primary" id="pick">
+        选择 admin.key
+      </button>
+      <details>
+        <summary>手动输入管理密钥</summary>
+        <form id="unlock">
+          <label
+            >管理密钥<input
+              type="password"
+              id="secret"
+              autocomplete="off"
+              required /></label
+          ><button>进入面板</button>
+        </form>
+      </details>
+      <div role="alert" id="error" class="err"></div>
+      <small
+        >首次启动时，服务端在数据目录生成
+        admin.key。不要把它发给接入设备。</small
+      >
+    </section>
+    <div id="app" hidden>
+      <div class="bar title">
+        <div>
+          <h1>设备与访问</h1>
+          <p>管理端可访问全部被控设备的服务。被控设备之间默认隔离，需要时单独放行。修改立即生效，无需重新导出。</p>
+        </div>
+        <button id="refresh">刷新状态</button>
+      </div>
+      <p role="alert" id="stale"></p>
+      <section class="stats" id="stats"></section>
+      <div class="tabs" role="tablist" aria-label="管理栏目">
+        <button
+          type="button"
+          id="tab-0"
+          role="tab"
+          aria-selected="true"
+          tabindex="0"
+          aria-controls="pane-0"
+        >
+          设备</button
+        ><button
+          type="button"
+          id="tab-1"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1"
+          aria-controls="pane-1"
+        >
+          服务</button
+        ><button
+          type="button"
+          id="tab-2"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1"
+          aria-controls="pane-2"
+        >
+          访问规则</button
+        ><button
+          type="button"
+          id="tab-3"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1"
+          aria-controls="pane-3"
+        >
+          系统设置
+        </button>
+      </div>
+      <section role="tabpanel" id="pane-0" aria-labelledby="tab-0">
+        <div class="bar pad">
+          <div>
+            <h2>接入设备</h2>
+            <p>
+              导出时可多选 Windows、Android、macOS 和 Linux，打包成一个 ZIP。
+              手机安装 APK 后直接导入整个 ZIP。每台设备只需导出一次，之后的服务和权限由服务端下发。
+            </p>
+          </div>
+          <button class="primary" data-op="add">添加设备</button>
+        </div>
+        <div id="devices"></div>
+      </section>
+      <section role="tabpanel" id="pane-1" aria-labelledby="tab-1" hidden>
+        <div class="bar pad">
+          <div>
+            <h2>服务列表</h2>
+            <p>
+              访问端本地端口默认随机分配，保存后固定。不同设备的服务端口可以相同。
+            </p>
+          </div>
+          <button class="primary" data-op="service" id="newSvc">
+            添加服务
+          </button>
+        </div>
+        <div id="services"></div>
+      </section>
+      <section role="tabpanel" id="pane-2" aria-labelledby="tab-2" hidden>
+        <div class="bar pad">
+          <div>
+            <h2>被控设备互访</h2>
+            <p>管理端不需要规则。这里只放行被控设备之间的访问，双向需建两条，撤销会断开对应连接。</p>
+          </div>
+          <button class="primary" data-op="grant">新增规则</button>
+        </div>
+        <div class="filter">
+          <input
+            type="search"
+            aria-label="搜索规则"
+            id="ruleSearch"
+            placeholder="搜索来源、目标、服务、协议或端口"
+          /><span id="ruleCount" role="status"></span>
+        </div>
+        <div id="rules"></div>
+      </section>
+      <section role="tabpanel" id="pane-3" aria-labelledby="tab-3" hidden>
+        <div class="pad">
+          <h2>系统设置</h2>
+          <p>导出配置与服务器监听分开管理。</p>
+        </div>
+        <div class="settingsGrid entry">
+          <form id="settingsForm">
+            <h3>被控端接入地址</h3>
+            <p>
+              仅用于之后导出且未设置独立配置的被控端。局域网管理端默认使用启动入口，独立配置优先。
+            </p>
+            <p>当前导出：<code id="exportInfo"></code></p>
+            <label for="endpoint">域名或 IP</label
+            ><input
+              id="endpoint"
+              maxlength="253"
+              required
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <label for="endpointPort">接入端口</label
+            ><input
+              id="endpointPort"
+              type="number"
+              min="1"
+              max="65535"
+              required
+            />
+            <p class="help">
+              所有被控端可以共用同一入口。接入地址写在导出包里，修改后需重新导出；这里不会开放端口或修改服务器监听。
+            </p>
+            <div class="row">
+              <button class="primary" id="saveSettings">保存设置</button
+              ><button type="button" id="restoreSettings">填入默认值</button>
+            </div>
+            <p role="alert" class="err" id="settingsMsg"></p>
+          </form>
+          <div>
+            <h3>运行参数</h3>
+            <p>由 Docker 启动参数控制，仅供查看。</p>
+            <dl id="runtime"></dl>
+            <h3>访问策略</h3>
+            <p>
+              管理端自动可访问全部服务，被控设备之间默认隔离。登录会话最长 12 小时。
+            </p>
+          </div>
+        </div>
+      </section>
+      <p class="notice">
+        在访问端连接 127.0.0.1:访问端口，不是路由器 IP。服务、端口和权限的修改会立即下发到在线设备，离线设备上线后自动获取。请妥善保管配置包，内含设备私钥。
+      </p>
+      <p class="notice">
+        隔离范围：本实例的 STCP / SUDP
+        转发。不限制设备通过其他网络或旧映射直连。
+      </p>
+    </div>
+  </main>
+  <dialog aria-labelledby="heading">
+    <form id="edit">
+      <h2 id="heading"></h2>
+      <div id="fields"></div>
+      <div id="invalid" role="alert" class="err"></div>
+      <footer>
+        <button type="button" id="cancel">取消</button
+        ><button class="primary" id="save">保存</button>
+      </footer>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id),
+      dialog = document.querySelector("dialog");
+    let key = "",
+      state,
+      action,
+      timer,
+      seq = 0;
+    const esc = (s) =>
+      String(s)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const name = (d) => esc(d.Label || d.ID),
+      find = (id) => state.Devices.find((d) => d.ID === id);
+    function say(t) {
+      $("toast").textContent = t;
+      $("toast").hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => ($("toast").hidden = true), 4400);
+    }
+    async function api(path, body, auth = key) {
+      const res = await fetch("/api/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + auth,
+        },
+        body: body ? JSON.stringify(body) : null,
+      });
+      if (!res.ok) {
+        if (res.status === 401 && key === auth) logout();
+        throw Error(await res.text());
+      }
+      return res;
+    }
+    const storageName = "frp.lan.session";
+    async function signIn(credential) {
+      try {
+        const r = await api("login", {}, credential);
+        key = (await r.json()).Session;
+        try {
+          sessionStorage.setItem(storageName, key);
+        } catch {
+          say("浏览器禁止会话存储，刷新需重新登录");
+        }
+        await load();
+      } catch (err) {
+        $("error").textContent = err.message;
+      }
+    }
+    function logout() {
+      try {
+        sessionStorage.removeItem(storageName);
+      } catch {}
+      key = "";
+      state = null;
+      drafting = false;
+      $("settingsForm").reset();
+      $("ruleSearch").value = "";
+      $("settingsMsg").textContent = "";
+      showTab(0, false);
+      for (const n of ["services", "runtime", "exportInfo", "ruleCount"])
+        $(n).replaceChildren();
+      seq++;
+      dialog.close();
+      $("login").hidden = false;
+      $("app").hidden = $("logout").hidden = true;
+      $("scope").textContent = "";
+      for (const id of [
+        "devices",
+        "rules",
+        "stats",
+        "fields",
+        "error",
+        "stale",
+      ])
+        $(id).replaceChildren();
+    }
+    async function load() {
+      const n = ++seq;
+      try {
+        const s = await (await api("state")).json();
+        if (n !== seq) return;
+        const dirty = JSON.stringify(state) !== JSON.stringify(s);
+        state = s;
+        $("app").hidden = $("logout").hidden = false;
+        $("login").hidden = true;
+        $("stale").textContent = "";
+        if (dirty) render();
+      } catch (e) {
+        $(state ? "stale" : "error").textContent = state
+          ? "刷新失败，当前数据可能已过时。请重新连接。"
+          : e.message;
+      }
+    }
+    $("pick").onclick = () => $("file").click();
+    $("file").onchange = async (e) => {
+      const f = e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      if (f.size > 128) {
+        $("error").textContent = "请选择 admin.key";
+        return;
+      }
+      await signIn((await f.text()).trim());
+    };
+    $("unlock").onsubmit = (e) => {
+      e.preventDefault();
+      const credential = $("secret").value.trim();
+      $("secret").value = "";
+      signIn(credential);
+    };
+    $("logout").onclick = async () => {
+      const old = key;
+      logout();
+      try {
+        await api("logout", {}, old);
+      } catch (e) {
+        $("error").textContent = "已清除本页登录，服务端会话可能尚未撤销。";
+      }
+    };
+    try {
+      key = sessionStorage.getItem(storageName) || "";
+    } catch {}
+    if (key) load();
+    $("refresh").onclick = load;
+    setInterval(() => {
+      if (state && !dialog.open && !document.hidden) load();
+    }, 6000);
+    function btn(op, label, id = "", arg = "", danger = false) {
+      return `<button class="quiet ${danger ? "danger" : ""}" data-op="${op}" data-id="${esc(id)}" data-arg="${esc(arg)}">${label}</button>`;
+    }
+    const tabs = Array.from(document.querySelectorAll("[role=tab]"));
+    function showTab(i, focus = true) {
+      tabs.forEach((tab, j) => {
+        tab.setAttribute("aria-selected", i === j);
+        tab.tabIndex = i === j ? 0 : -1;
+        $(tab.getAttribute("aria-controls")).hidden = i !== j;
+      });
+      if (focus) tabs[i].focus();
+      try {
+        sessionStorage.setItem("frp.tab", String(i));
+      } catch {}
+    }
+    tabs.forEach((tab, i) => {
+      tab.onclick = () => showTab(i);
+      tab.onkeydown = (e) => {
+        const next = {
+          ArrowRight: (i + 1) % tabs.length,
+          ArrowLeft: (i + tabs.length - 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1,
+        }[e.key];
+        if (next !== undefined) {
+          e.preventDefault();
+          showTab(next);
+        }
+      };
+    });
+    try {
+      const i = Number(sessionStorage.getItem("frp.tab"));
+      if (tabs[i]) showTab(i, false);
+    } catch {}
+    let drafting = false;
+    function fillSettings(defaults = false) {
+      const rt = state.Runtime;
+      $("endpoint").value = defaults
+        ? rt.DefaultHost
+        : state.Endpoint || rt.DefaultHost;
+      $("endpointPort").value = defaults
+        ? rt.DefaultPort
+        : state.EndpointPort || rt.DefaultPort;
+    }
+    $("settingsForm").oninput = () => {
+      drafting = true;
+      $("settingsMsg").textContent = "";
+    };
+    $("restoreSettings").onclick = () => {
+      fillSettings(true);
+      drafting = true;
+      $("settingsMsg").textContent = "";
+    };
+    $("settingsForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const rt = state.Runtime,
+        host = $("endpoint").value.trim(),
+        port = Number($("endpointPort").value),
+        reset = host === rt.DefaultHost && port === rt.DefaultPort;
+      $("settingsMsg").textContent = "";
+      $("saveSettings").disabled = true;
+      try {
+        await api("edit", {
+          Op: "settings",
+          Endpoint: reset ? "" : host,
+          Port: reset ? 0 : port,
+        });
+        drafting = false;
+        await load();
+        if (state) fillSettings();
+        say("设置已保存，新导出的被控端配置将使用此入口");
+      } catch (err) {
+        $("settingsMsg").textContent = err.message;
+      } finally {
+        $("saveSettings").disabled = false;
+      }
+    };
+    function renderRules() {
+      const q = $("ruleSearch").value.trim().toLowerCase(),
+        rules = state.Rules;
+      const rows = rules
+        .map((r) => {
+          const [id, n] = r.Target.split("."),
+            d = find(id),
+            src = find(r.From),
+            s = d.Services.find((v) => v.Name === n);
+          if (
+            ![
+              src.Label,
+              src.ID,
+              d.Label,
+              r.Target,
+              s.Protocol,
+              s.Bind,
+              s.Port,
+              s.Tunnel,
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(q)
+          )
+            return "";
+          return `<div class="entry bar"><div><div class="row"><b>${name(src)}</b><span class="arrow">→</span><b>${name(d)}</b><span class="tag">${esc(n)}</span><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small></div><div class="row serviceLine"><code>${["http", "https", "ws", "wss"].includes(s.Protocol) ? s.Protocol + "://" : ""}127.0.0.1:${s.Bind}</code><small>${esc(src.ID)} → ${esc(d.ID)}:${s.Port}</small></div></div>${btn("revoke", "撤销", r.From, r.Target, true)}</div>`;
+        })
+        .filter(Boolean);
+      $("ruleCount").textContent = rows.length + " / " + rules.length + " 条";
+      $("rules").innerHTML =
+        rows.join("") ||
+        `<div class="empty"><h3>${rules.length ? "未找到匹配的规则" : "尚未添加规则"}</h3><p>${rules.length ? "试试其他设备名称或端口。" : "被控设备之间默认隔离，管理端访问不需要规则。"}</p></div>`;
+    }
+    $("ruleSearch").oninput = renderRules;
+    function renderMore() {
+      const { Runtime: rt, Devices: D } = state;
+      if (!drafting) fillSettings();
+      const address = (a, p) => (a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`);
+      $("runtime").innerHTML = [
+        ["默认接入", address(rt.DefaultHost, rt.DefaultPort)],
+        ["面板地址", rt.Admin],
+        ["管理网段", state.LAN],
+      ]
+        .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`)
+        .join("");
+      $("exportInfo").textContent = address(
+        state.Endpoint || rt.DefaultHost,
+        state.EndpointPort || rt.DefaultPort,
+      );
+      const canAdd = D.some((d) => !d.LAN && !d.Disabled);
+      $("newSvc").disabled = !canAdd;
+      $("services").innerHTML =
+        D.flatMap((d) =>
+          d.Services.map(
+            (s) =>
+              `<div class="entry bar"><div><div class="row"><h3>${esc(s.Name)}</h3><b>${name(d)}</b><small>${esc(d.ID)}</small><span class="tag ${d.Disabled ? "gray" : ""}">${d.Disabled ? "设备停用" : d.Online ? "在线" : "设备离线"}</span></div><div class="row serviceLine"><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small><code>127.0.0.1:${s.Bind} → ${d.ID}:${s.Port}</code></div></div><div class="actions">${d.Disabled ? "" : btn("update", "编辑服务", d.ID, s.Name)}${btn("drop", "移除", d.ID, s.Name, true)}</div></div>`,
+          ),
+        ).join("") ||
+        `<div class="empty"><h3>还没有服务</h3><p>${canAdd ? "添加后管理端即可访问。" : "请先在「设备」中添加或启用被控端。"}</p></div>`;
+      renderRules();
+    }
+
+    function render() {
+      let { Devices: D, Rules: R } = state;
+      $("scope").textContent = state.LAN;
+      $("stats").innerHTML = [
+        ["在线设备", D.filter((d) => d.Online).length + " / " + D.length],
+        ["已配置服务", D.reduce((n, d) => n + d.Services.length, 0)],
+        ["放行规则", R.length],
+        ["活动连接", state.Streams],
+      ]
+        .map(
+          ([k, v]) => `<div><small>${k}</small><b class="num">${v}</b></div>`,
+        )
+        .join("");
+      $("devices").innerHTML =
+        D.map(
+          (d) =>
+            `<div class="entry"><div class="bar"><div class="row"><h3>${name(d)}</h3>${d.Custom ? `<span class="tag">独立配置</span>` : ""}${d.Label ? `<code>${esc(d.ID)}</code>` : ""}<span class="tag ${d.Disabled ? "red" : d.Online ? "" : "gray"}">${d.Disabled ? "已停用" : d.Online ? "在线" : "离线"}</span><small>${d.LAN ? "局域网管理端 · 仅访问" : "被控端 · 可发布服务"}</small></div><div class="actions">${!d.LAN && !d.Disabled ? btn("service", "添加服务", d.ID) : d.LAN && !d.Disabled ? btn("publisher", "改为被控端", d.ID) : ""}${!d.Disabled ? btn("config", "编辑配置", d.ID) + btn("profile", "导出", d.ID) : ""}${btn("device", "编辑设备", d.ID)}${d.Disabled ? btn("enable", "启用", d.ID) : btn("disable", "停用", d.ID)}${btn("remove", "删除", d.ID, "", true)}</div></div></div>`,
+        ).join("") ||
+        '<div class="empty"><h3>还没有接入设备</h3><p>先添加设备，再给被控设备添加服务。</p></div>';
+      renderMore();
+    }
+    const idInput = (key, title, ph) =>
+      `<label>${title}<input name="${key}" required maxlength="31" pattern="[a-z][a-z0-9_\\-]{0,30}" placeholder="${ph}" title="小写字母开头，可含数字、下划线和短横线"></label>`;
+    function openForm(title, html, ok) {
+      $("fields").oninput = null;
+      dialog.classList.toggle("configEditor", action.Op === "config");
+      $("heading").textContent = title;
+      $("fields").innerHTML = html;
+      $("save").textContent = ok;
+      $("save").disabled = false;
+      $("invalid").textContent = "";
+      dialog.showModal();
+    }
+    function targets() {
+      const f = find($("from").value);
+      const opts = state.Devices.flatMap((d) =>
+        d.Disabled || d.ID === f?.ID
+          ? []
+          : d.Services.filter(
+              (s) =>
+                !state.Rules.some(
+                  (r) => r.From === f?.ID && r.Target === d.ID + "." + s.Name,
+                ),
+            ).map(
+              (s) =>
+                `<option value="${d.ID}.${s.Name}">${name(d)} / ${d.ID} · ${s.Name} / ${esc(s.Tunnel.toUpperCase())} :${s.Port}</option>`,
+            ),
+      );
+      $("target").innerHTML =
+        opts.join("") || '<option value="">没有可授权的服务</option>';
+      $("save").disabled = !opts.length;
+      $("hint").textContent = opts.length
+        ? "只允许所选来源访问这一项服务，不会自动放行反向连接。"
+        : "请切换来源，或在另一台被控设备上添加服务。";
+    }
+    $("app").onclick = async (e) => {
+      const { op, id, arg } = e.target.dataset;
+      if (!op) return;
+      const d = find(id);
+      action = { Op: op, ID: id };
+      const label = `<label>设备备注<input name="Label" maxlength="30" value="${esc(d?.Label || "")}" placeholder="例如：书房电脑" ></label>`;
+      if (op === "add")
+        return openForm(
+          "添加设备",
+          "<p>保存时自动生成设备 ID。备注可选，之后也可以修改或清空。</p>" +
+            label +
+            '<label><input name="LAN" type="checkbox"> 这台设备是局域网管理端（可访问全部被控设备）</label><p>远程电脑、手机等被控设备请勿勾选。勾选后不能发布服务，且只能从本机或指定内网接入。</p>',
+          "保存设备",
+        );
+      if (op === "rename") return openForm("修改备注", label, "保存");
+      if (op === "device") {
+        const fixed = d.Disabled || d.Services.length > 0;
+        openForm(
+          "编辑设备 · " + d.ID,
+          label +
+            `<label for="role">设备角色</label><select id="role" ${fixed ? "disabled" : ""}><option value="client">被控端</option><option value="lan">局域网管理端</option></select><p>${fixed ? "切换角色前需启用设备且不发布任何服务。" : "设为管理端后可访问全部服务。角色变更会断开连接、清除相关规则并恢复默认客户端设置。"}</p><p id="roleChange" class="err"></p>`,
+          "保存设备",
+        );
+        $("role").value = d.LAN ? "lan" : "client";
+        action.LAN = d.LAN;
+        $("role").onchange = () => {
+          action.LAN = $("role").value === "lan";
+          $("save").textContent =
+            action.LAN === d.LAN ? "保存设备" : "确认切换角色";
+          $("roleChange").textContent =
+            action.LAN === d.LAN ? "" : "切换后若接入地址不同，需重新导出。";
+        };
+        return;
+      }
+      if (op === "config") {
+        const previousKey = key,
+          previousAction = action;
+        try {
+          const doc = await (await api("config", { ID: id })).json();
+          if (key !== previousKey || action !== previousAction || dialog.open)
+            return;
+          action.Revision = doc.Revision;
+          openForm(
+            "编辑 frpc.toml · " + (d.Label || d.ID),
+            `<p>只影响 ${esc(id)}。保存后重新导出并替换客户端文件，重启 frpc 生效。</p>
+ <div class="bar"><label for="toml">连接参数</label><button type="button" class="quiet" id="restoreClient">恢复默认</button></div>
+ <textarea name="Text" id="toml" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off" required maxlength="1500" rows="6" aria-describedby="clientHelp"></textarea>
+ <p id="clientHelp">保存后固定这五项，不再跟随系统设置。只保存参数值，不保留注释。超时单位为秒。</p>
+ <details><summary>受管配置 · 只读预览</summary><textarea id="managed" readonly aria-label="受管配置" rows="9" spellcheck="false" wrap="off"></textarea><p>密钥仅在导出时填入。服务、端口和权限不在这个文件里，由服务端下发。</p></details>`,
+            "保存配置",
+          );
+          $("toml").value = doc.Text;
+          $("managed").value = doc.Managed;
+          $("toml").focus();
+          $("restoreClient").onclick = () => {
+            $("toml").value = doc.Defaults;
+            action.Op = "resetconfig";
+            $("invalid").textContent = "";
+            $("clientHelp").textContent = "保存后恢复跟随系统设置。";
+          };
+          $("toml").oninput = () => {
+            action.Op = "config";
+            $("invalid").textContent = "";
+            $("clientHelp").textContent =
+              "保存后固定这五项，不再跟随系统设置。";
+          };
+        } catch (err) {
+          say(err.message);
+        }
+        return;
+      }
+      if (op === "service" || op === "update") {
+        const prior =
+          op === "update" ? d.Services.find((s) => s.Name === arg) : null;
+        if (prior) action.Previous = arg;
+
+        openForm(
+          prior ? "编辑服务 · " + id : id ? "添加服务 · " + id : "添加服务",
+          (id
+            ? ""
+            : `<label for="owner">被控设备</label><select id="owner" name="ID" required>${state.Devices.filter(
+                (x) => !x.Disabled && !x.LAN,
+              )
+                .map(
+                  (x) =>
+                    `<option value="${x.ID}">${name(x)} / ${x.ID}</option>`,
+                )
+                .join("")}</select>`) +
+            `<label for="protocol">协议类型</label><select name="Protocol" id="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="tcp+udp">TCP + UDP</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="ws">WebSocket</option><option value="wss">WebSocket TLS</option></select>
+          <p id="tunnel"></p>` +
+            idInput("Service", "服务标识", "例如：service-1") +
+            `<label>被控设备的服务端口<input type="number" min="1" max="65535" name="Port" required placeholder="1–65535"></label>
+          <p>填写该设备上实际监听的端口。不同设备可以相同，不是 FRP 接入端口。</p>
+          <div class="bar"><label for="bindPort">访问端本地端口（可选）</label><button class="quiet" type="button" id="randomBind">${prior ? "重新随机" : "使用随机端口"}</button></div><input id="bindPort" type="number" min="1" max="65535" name="Bind" placeholder="留空，保存时自动分配" aria-describedby="route">
+          <p id="route" aria-live="polite"></p>
+          <p>保存后立即下发，管理端可直接访问。不在路由器上开放服务端口。</p>`,
+          "保存服务",
+        );
+        const form = $("edit").elements;
+        if (prior) {
+          if (
+            !Array.from(form.Protocol.options).some(
+              (o) => o.value === prior.Protocol,
+            )
+          )
+            form.Protocol.add(
+              new Option(
+                prior.Protocol.toUpperCase() + "（原配置）",
+                prior.Protocol,
+              ),
+            );
+          form.Protocol.value = prior.Protocol;
+          form.Service.value = prior.Name;
+          form.Port.value = prior.Port;
+          form.Bind.value = prior.Bind;
+          const notice = document.createElement("p");
+          notice.id = "editEffect";
+          notice.setAttribute("role", "status");
+          $("fields").lastElementChild.replaceWith(notice);
+          const effect = () => {
+            const change =
+              form.Service.value !== prior.Name ||
+              Number(form.Port.value) !== prior.Port ||
+              form.Protocol.value !== prior.Protocol;
+            notice.className = "";
+            notice.textContent = change
+              ? "保存后立即下发，正在使用此服务的连接会断开，访问规则保留。"
+              : "保存后立即下发。更换访问端口时，访问端请改连新端口。";
+            $("save").textContent = "保存修改";
+          };
+          $("fields").oninput = effect;
+          effect();
+        }
+
+        const preview = () => {
+          const proto = $("protocol").value;
+          $("tunnel").textContent =
+            (proto === "tcp+udp"
+              ? "STCP + SUDP · 共用端口，统一授权"
+              : proto === "udp"
+                ? "SUDP · 私密 UDP 隧道"
+                : "STCP · 私密 TCP 隧道") +
+            (["https", "http", "ws", "wss"].includes(proto)
+              ? "。透明转发，不改写域名、Host 或证书。"
+              : "");
+          const b = form.Bind.value,
+            p = form.Port.value;
+          const conflict = state.Devices.some((x) =>
+            x.Services.some(
+              (s) =>
+                !(prior && x.ID === id && s.Name === arg) &&
+                s.Bind === Number(b) &&
+                (proto === "tcp+udp" ||
+                  s.Tunnel === "stcp+sudp" ||
+                  (proto === "udp") === (s.Tunnel === "sudp")),
+            ),
+          );
+          form.Bind.setCustomValidity(
+            conflict ? "该访问端本地端口已被同协议服务使用" : "",
+          );
+          $("randomBind").disabled = !b;
+          $("route").textContent = !b
+            ? `保存时随机分配 20000–29999 内的端口，之后保持固定。${p ? ` → ${id || $("owner").value}:${p}` : ""}`
+            : conflict
+              ? "该访问端本地端口已被同协议服务使用，请换一个。"
+              : b && p
+                ? `访问端 ${["http", "https", "ws", "wss"].includes(proto) ? proto + "://" : ""}127.0.0.1:${b} → ${id || $("owner").value}:${p}` +
+                  (Number(b) < 1024 ? "（部分系统的低端口需要额外权限）" : "")
+                : "请填写被控设备的服务端口。";
+        };
+        $("protocol").onchange = preview;
+        if (!id) $("owner").onchange = preview;
+        $("randomBind").onclick = () => {
+          form.Bind.value = "";
+          preview();
+          form.Bind.focus();
+        };
+        form.Bind.oninput = preview;
+        form.Port.oninput = preview;
+        preview();
+        return;
+      }
+      if (op === "grant") {
+        const D = state.Devices.filter((x) => !x.Disabled && !x.LAN);
+        if (D.length < 2) return say("至少需要两台启用的被控设备；管理端访问不用加规则");
+        openForm(
+          "放行被控设备互访",
+          `<label for="from">来源设备</label><select id="from" name="From">${D.map((x) => `<option value="${x.ID}">${name(x)} / ${x.ID}</option>`).join("")}</select><label for="target">目标设备与服务</label><select id="target" name="Target" required></select><p id="hint"></p>`,
+          "确认放行",
+        );
+        $("from").onchange = targets;
+        targets();
+        return;
+      }
+      if (op === "profile") {
+        openForm("导出客户端", `<p style="overflow-wrap:anywhere">${name(d)} · 可多选，配置和证书自动包含在 ZIP 中。</p>
+          <fieldset id="platformList" style="border:0;padding:0;margin:14px 0;min-width:0">
+          <legend>客户端类型</legend>
+          ${[["Windows","Windows x64"],["Android","Android APK"],["macOS","macOS"],["Linux","Linux"]].map(([value,title])=>`<label style="cursor:pointer;margin:0;padding:10px 0"><input type="checkbox" name="platform" value="${value}"> ${title}</label>`).join("")}
+          </fieldset><div class="bar"><button type="button" id="pickAll">全选</button><small id="pickCount" aria-live="polite"></small></div>`,"下载 ZIP");
+        const boxes = [...$("platformList").querySelectorAll("input")];
+        const update = () => {
+          const n = boxes.filter(b=>b.checked).length;
+          $("pickCount").textContent = `已选 ${n} 项`;
+          $("pickAll").textContent = n===boxes.length ? "取消全选" : "全选";
+          $("save").disabled = !n;
+        };
+        $("pickAll").onclick = () => {
+          const select = !boxes.every(b=>b.checked);
+          boxes.forEach(b=>b.checked=select);update();
+        };
+        $("fields").oninput = update;
+        update();boxes[0].focus();
+        return;
+      }
+      if (op === "revoke") action = { Op: op, From: id, Target: arg };
+      if (op === "drop") action.Service = arg;
+      const [verb, msg] = {
+        publisher: [
+          "转换",
+          `将 ${id} 从管理端改为被控端，保留证书，不再能访问其他设备，当前连接将断开。若接入地址不同需重新导出。`,
+        ],
+        revoke: ["撤销", `断开 ${id} → ${arg} 的连接，其他方向不受影响。`],
+        remove: ["删除", `永久删除 ${id}，吊销设备证书并清除相关授权。`],
+        drop: ["移除", `移除 ${id}.${arg} 并删除相关规则，立即生效。`],
+        disable: [
+          "停用",
+          `断开 ${id}，暂停它的服务和访问。规则保留。`,
+        ],
+        enable: ["启用", `允许 ${id} 重新接入，原有规则继续有效。`],
+      }[op];
+      openForm(verb + "确认", "<p>" + esc(msg) + "</p>", "确认" + verb);
+    };
+    $("cancel").onclick = () => dialog.close();
+    $("edit").onsubmit = async (e) => {
+      e.preventDefault();
+      if (action.Op === "profile") {
+        const req = action, platforms = new FormData(e.target).getAll("platform");
+        if (!platforms.length || $("save").disabled) return;
+        $("save").disabled = $("platformList").disabled = $("pickAll").disabled = true;
+        $("save").textContent="打包中…";
+        try {
+          const res=await api("bundle",{ID:req.ID,Platforms:platforms});
+          const file=await res.blob();
+          if(!dialog.open || action!==req) return;
+          const a=document.createElement("a");
+          const match=/filename\*=UTF-8''([^;]+)/i.exec(res.headers.get("Content-Disposition")||"");
+          a.download=match?decodeURIComponent(match[1]):req.ID+".zip";
+          a.href=URL.createObjectURL(file);a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),60000);dialog.close();
+        } catch(err) {
+          if(dialog.open && action===req){
+            $("invalid").textContent=err.message;
+            $("save").disabled=$("platformList").disabled=$("pickAll").disabled=false;
+            $("save").textContent="下载 ZIP";
+          }
+        }
+        return;
+      }
+      const body = { ...action, ...Object.fromEntries(new FormData(e.target)) };
+      for (const k of ["Port", "Bind"])
+        if (k in body) body[k] = Number(body[k]);
+      if (body.LAN === "on") body.LAN = true;
+      $("save").disabled = true;
+      try {
+        await api("edit", body);
+        if (body.Op === "service") showTab(1, false);
+        if (body.Op === "grant") $("ruleSearch").value = "";
+        dialog.close();
+        await load();
+        if (
+          (body.Op === "service" || body.Op === "update") &&
+          body.Bind === 0 &&
+          state &&
+          !$("stale").textContent
+        ) {
+          const result = find(body.ID)?.Services.find(
+            (s) => s.Name === body.Service,
+          );
+          if (result)
+            return say(
+              `已分配 127.0.0.1:${result.Bind}，已下发`,
+            );
+        }
+        say(
+          {
+            config: "配置已保存，请重新导出",
+            resetconfig: "已恢复跟随系统设置，请重新导出",
+            update: "服务已修改并下发",
+            publisher: "已改为被控端，请添加服务",
+            service: "服务已添加并下发",
+            grant: "已放行，立即生效",
+            revoke: "已撤销，立即生效",
+          }[body.Op] || "设置已保存",
+        );
+      } catch (err) {
+        $("invalid").textContent = err.message;
+      } finally {
+        $("save").disabled = false;
+      }
+    };
+  </script>
+</html>

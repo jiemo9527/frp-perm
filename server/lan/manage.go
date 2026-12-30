@@ -1,0 +1,342 @@
+package lan
+
+import (
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	portRand "math/rand/v2"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+
+func randomSecret() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToString(b) }
+
+type Gate struct {
+	ca       tls.Certificate
+	mu       sync.Mutex
+	st       State
+	dir      string
+	LAN      netip.Prefix
+	streams  map[*stream]Rule
+	sessions map[net.Conn]string
+	peers    map[string]*peer
+}
+type Edit struct {
+	Text, Revision                                 string
+	runtime                                        runtimeInfo
+	Previous                                       string
+	Endpoint                                       string
+	Op, ID, Label, Service, From, Target, Protocol string
+	Port, Bind                                     int
+	LAN                                            bool
+}
+
+var dnsPart = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+func validEndpoint(s string) bool {
+	if ip, err := netip.ParseAddr(s); err == nil {
+		return ip.Zone() == "" && !ip.IsUnspecified() && !ip.IsMulticast()
+	}
+	if len(s) > 253 || strings.Trim(s, "0123456789.") == "" {
+		return false
+	}
+	for _, p := range strings.Split(s, ".") {
+		if !dnsPart.MatchString(p) {
+			return false
+		}
+	}
+	return true
+}
+func (g *Gate) Local(remote string) bool {
+	a, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := a.Addr().Unmap()
+	return ip.IsLoopback() || (ip.IsPrivate() && ip.Is4() && g.LAN.Contains(ip))
+}
+
+// Select while holding the policy lock. The visitor host itself may have unrelated listeners.
+func (s State) visitorPort(target int) (int, error) {
+	const low, span = 20000, 10000
+	taken := map[int]bool{target: true}
+	for _, d := range s.Devices {
+		for _, v := range d.Services {
+			taken[v.Bind] = true
+			taken[v.Port] = true
+		}
+	}
+	start := portRand.IntN(span)
+	for i := range span {
+		p := low + (start+i)%span
+		if !taken[p] {
+			return p, nil
+		}
+	}
+	return 0, errors.New("自动分配范围内无可用端口，请手动填写访问端口")
+}
+func (g *Gate) Apply(e Edit) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// Work on a private copy. Never publish a change before its file replacement succeeds.
+	raw, err := json.Marshal(g.st)
+	if err != nil {
+		return err
+	}
+	var next State
+	if err = json.Unmarshal(raw, &next); err != nil {
+		return err
+	}
+	reconnect := e.Op == "publisher"
+	replaced := "" // Service whose active connections still lead to the old target.
+	r := Rule{e.From, e.Target}
+	idx := slices.Index(next.Rules, r)
+	switch e.Op {
+	case "settings":
+		if (e.Endpoint != "" || e.Port != 0) && (!validEndpoint(e.Endpoint) || e.Port < 1 || e.Port > 65535) {
+			return errors.New("请填写域名或 IP（不含协议和端口），端口范围 1–65535")
+		}
+		next.Endpoint = e.Endpoint
+		next.EndpointPort = e.Port
+	case "add":
+		if e.ID == "" {
+			for {
+				e.ID = "dev-" + randomSecret()[:12]
+				if _, exists := next.Devices[e.ID]; !exists {
+					break
+				}
+			}
+		}
+		e.Label = strings.TrimSpace(e.Label)
+		if !validName.MatchString(e.ID) || len(e.Label) > 96 {
+			return errors.New("标识用小写字母开头，最多 31 位")
+		}
+		if _, ok := next.Devices[e.ID]; ok {
+			return errors.New("设备已存在")
+		}
+		c, k, err := issue(&g.ca, e.ID, false)
+		if err != nil {
+			return err
+		}
+		next.Devices[e.ID] = Device{Cert: c, Private: k, Token: randomSecret(), Label: e.Label, LAN: e.LAN, Services: map[string]Service{}}
+	case "grant":
+		if idx >= 0 {
+			return errors.New("该规则已存在")
+		}
+		if next.Devices[r.From].LAN {
+			return errors.New("管理端自动可以访问全部服务，不需要规则")
+		}
+		next.Rules = append(next.Rules, r)
+		if !next.Allowed(r.From, r.Target) {
+			return errors.New("请选择不同且已启用的设备与有效服务")
+		}
+	case "revoke":
+		if idx < 0 {
+			return errors.New("规则不存在，请刷新")
+		}
+		next.Rules = slices.Delete(next.Rules, idx, idx+1)
+	case "config", "resetconfig", "device", "update", "publisher", "service", "drop", "disable", "enable", "remove", "rename":
+		d, ok := next.Devices[e.ID]
+		if !ok {
+			return errors.New("找不到设备")
+		}
+		switch e.Op {
+		case "config", "resetconfig":
+			if d.Disabled || e.Revision != next.document(e.ID, e.runtime).Revision {
+				return errors.New("配置已变更或设备停用，请重新打开编辑器")
+			}
+			d.Custom = nil
+			if e.Op == "config" {
+				cfg, err := parseClient(e.Text)
+				if err != nil {
+					return err
+				}
+				d.Custom = &cfg
+			}
+		case "device":
+			d.Label = strings.TrimSpace(e.Label)
+			if len(d.Label) > 96 {
+				return errors.New("备注过长")
+			}
+			if d.LAN != e.LAN {
+				if d.Disabled || len(d.Services) > 0 {
+					return errors.New("请先启用设备并移除已发布的服务，再切换角色")
+				}
+				d.LAN = e.LAN
+				d.Custom = nil
+				reconnect = true
+				next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID || strings.HasPrefix(r.Target, e.ID+".") })
+			}
+		case "publisher":
+			if !d.LAN || d.Disabled {
+				return errors.New("请选择启用的管理端")
+			}
+			// A former manager cannot retain previously approved LAN-only access.
+			d.LAN = false
+			d.Custom = nil
+			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID || strings.HasPrefix(r.Target, e.ID+".") })
+		case "service", "update":
+			if d.LAN || d.Disabled || !validName.MatchString(e.Service) || e.Port < 1 || e.Port > 65535 || e.Bind < 0 || e.Bind > 65535 {
+				return errors.New("服务名称、设备状态或端口不合法")
+			}
+			if e.Bind == 0 {
+				e.Bind, err = next.visitorPort(e.Port)
+				if err != nil {
+					return err
+				}
+			}
+			old, exists := d.Services[e.Previous]
+			if e.Op == "update" {
+				if !exists {
+					return errors.New("原服务不存在，请刷新")
+				}
+				delete(d.Services, e.Previous)
+			}
+			if _, ok := d.Services[e.Service]; ok {
+				return errors.New("已存在同名服务")
+			}
+			svc := Service{Port: e.Port, Bind: e.Bind, Key: randomSecret(), Protocol: e.Protocol}
+			if svc.tunnel() == "stcp+sudp" {
+				svc.UDPKey = randomSecret()
+			}
+			for _, dev := range next.Devices {
+				for _, v := range dev.Services {
+					if v.overlaps(svc) {
+						return errors.New("访问端本地端口已被同协议服务占用，请换一个。被控设备的服务端口可以相同。")
+					}
+				}
+			}
+			if d.Services == nil {
+				d.Services = make(map[string]Service)
+			}
+			if svc.tunnel() == "" {
+				return errors.New("不支持的服务协议")
+			}
+			if e.Op == "update" {
+				changed := e.Previous != e.Service || old.Port != svc.Port || old.protocol() != svc.protocol()
+				if changed {
+					replaced = e.ID + "." + e.Previous
+				} else {
+					svc.Key, svc.UDPKey = old.Key, old.UDPKey
+				}
+				for i := range next.Rules {
+					if next.Rules[i].Target == e.ID+"."+e.Previous {
+						next.Rules[i].Target = e.ID + "." + e.Service
+					}
+				}
+			}
+			d.Services[e.Service] = svc
+		case "drop":
+			if _, ok := d.Services[e.Service]; !ok {
+				return errors.New("未知服务")
+			}
+			delete(d.Services, e.Service)
+			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.Target == e.ID+"."+e.Service })
+		case "rename":
+			e.Label = strings.TrimSpace(e.Label)
+			if len(e.Label) > 96 {
+				return errors.New("备注不合法")
+			}
+			d.Label = e.Label
+		case "disable":
+			d.Disabled = true
+		case "remove":
+			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID || strings.HasPrefix(r.Target, e.ID+".") })
+		case "enable":
+			d.Disabled = false
+		}
+		if e.Op == "remove" {
+			delete(next.Devices, e.ID)
+		} else {
+			next.Devices[e.ID] = d
+		}
+	default:
+		return errors.New("unknown action")
+	}
+	raw, err = json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(g.dir, "policy.json")
+	if err = atomicSave(path, raw); err != nil {
+		return err
+	}
+	g.st = next
+	for c, rule := range g.streams {
+		if !next.Allowed(rule.From, rule.Target) || rule.Target == replaced {
+			delete(g.streams, c)
+			// Wake both directions, including readers on half-closed multiplexed streams.
+			_ = c.Conn.SetDeadline(time.Now())
+			go c.Conn.Close()
+		}
+	}
+	for c, id := range g.sessions {
+		if d, ok := next.Devices[id]; !ok || d.Disabled || (reconnect && id == e.ID) {
+			delete(g.sessions, c)
+			go c.Close()
+		}
+	}
+	g.notify()
+	log.Printf("policy op=%q device=%q service=%q source=%q destination=%q", e.Op, e.ID, e.Service, e.From, e.Target)
+	return nil
+}
+func atomicSave(path string, raw []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".pending-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	ce := f.Close()
+	if err != nil {
+		return err
+	}
+	if ce != nil {
+		return ce
+	}
+	return os.Rename(f.Name(), path)
+}
+
+type stream struct {
+	net.Conn
+	gate *Gate
+}
+
+func (c *stream) Close() error {
+	c.gate.mu.Lock()
+	delete(c.gate.streams, c)
+	c.gate.mu.Unlock()
+	return c.Conn.Close()
+}
+func (g *Gate) Track(c net.Conn, r Rule) net.Conn {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	target, _, found := g.st.resolve(r.Target)
+	if !found {
+		return nil
+	}
+	r.Target = target
+	if !g.st.Allowed(r.From, r.Target) {
+		return nil
+	}
+	if g.streams == nil {
+		g.streams = make(map[*stream]Rule)
+	}
+	w := &stream{c, g}
+	g.streams[w] = r
+	return w
+}
