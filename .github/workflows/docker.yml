@@ -1,0 +1,48 @@
+name: Publish frp-perm container
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency: frp-perm-ghcr
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'jiemo9527/frp-perm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/jiemo9527/frp-perm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Test and build
+        run: |
+          set -euo pipefail
+          go test ./server/lan ./client
+          python3 docker/build.py amd64
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:sha-$GITHUB_SHA" bin/image-amd64
+          docker run --rm --tmpfs /data:uid=65532,gid=65532,mode=0700 --read-only --cap-drop ALL --network host --name smoke -d "$IMAGE:sha-$GITHUB_SHA" -admin 127.0.0.1:17601 -port 16001
+          trap 'docker rm -f smoke >/dev/null 2>&1 || true' EXIT
+          for i in {1..15}; do
+            if curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:17601/ >/dev/null; then break; fi
+            sleep 1
+          done
+          test "$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:17601/api/state)" = 401
+          docker cp smoke:/frpc-all.zip /tmp/check.zip
+          cmp /tmp/check.zip bin/image-amd64/frpc-all.zip
+      - name: Push verified image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+          docker buildx imagetools inspect "$IMAGE:latest"
