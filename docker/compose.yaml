@@ -8,7 +8,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     volumes:
-      - ./data:/data
+      - ${FRP_DATA_DIR:-./data}:/data
     command: ["-bind", "${LAN_IP:?set LAN_IP}", "-port", "6000", "-admin", "${LAN_IP}:7500", "-lan", "${LAN_CIDR:?set LAN_CIDR}", "-endpoint", "${LAN_IP}"]
     healthcheck:
       test: ["CMD", "/lanhealth", "${LAN_IP}:7500"]

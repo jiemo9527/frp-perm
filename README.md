@@ -10,18 +10,28 @@
 
 镜像 `ghcr.io/jiemo9527/frp-perm:latest`（Linux amd64），也可指定 `sha-<完整提交号>`。镜像内含管理面板、服务端、健康检查以及可按平台选择的客户端，不包含设备身份、实例证书或管理员密钥。
 
-在 Linux 主机上使用 [Compose 示例](docker/compose.yaml)，把下面的示例地址换成主机自己的局域网 IPv4 和对应网段：
+在 Linux 主机上使用 [Compose 示例](docker/compose.yaml)。镜像来自 GitHub Container Registry（GHCR），不是 Docker Hub。将示例中的地址换成自己的局域网地址和网段。数据目录由 `FRP_DATA_DIR` 指定，推荐在宿主机上使用独立的持久化目录：
 
 ```sh
 cd docker
 export LAN_IP=10.85.40.10 LAN_CIDR=10.85.40.0/24
-sudo install -d -m 0700 -o 65532 -g 65532 ./data
+export FRP_DATA_DIR=/mnt/data/docker/frp/lan-data
+sudo install -d -m 0700 -o 65532 -g 65532 "$FRP_DATA_DIR"
+docker compose config -q
 docker compose pull
 docker compose up -d
 docker compose ps
 ```
 
-管理地址为 `https://<LAN_IP>:7500`，FRP 连接端口为 `6000/tcp`。使用可信渠道获取 `data/ca.crt` 验证面板证书，再使用 `data/admin.key` 登录。使用主机网络，不会代为设置防火墙。**不要把 7500 或数据目录暴露到公网。** 管理端使用局域网地址；异地设备请先在面板中设置被控端接入域名和端口。
+启动前确认宿主机目录存在且可写。上述环境变量应保存在本机 `docker/.env` 中，方便后续重建时复用，不要提交该文件。不指定 `FRP_DATA_DIR` 时沿用旧版示例的 `./data`。如果 `/mnt/data/docker` 是 Docker 引擎的数据根目录，请勿清理或重置其内容；请将应用数据另行备份到该目录之外。
+
+### 数据与升级
+
+宿主机的 `FRP_DATA_DIR` 绑定到容器 `/data`。`admin.key` 是管理员密钥，`policy.json` 包含设备凭据、CA 私钥及授权规则。支持会话持久化的版本还会生成 `admin-sessions.json`。同一版本重建时保留整个目录，切勿只复制管理员密钥。仅支持内存会话的旧镜像重启后需要重新登录。
+
+已有实例迁移：先确认当前挂载，停止 `frps`，安全备份并复制完整数据目录（含隐藏文件和权限），更新挂载及备份任务，再执行 `docker compose up -d --no-deps frps`。核对健康状态、挂载、设备和登录后再处理旧目录。不要让两个实例同时写入同一个目录。不要将未初始化的空目录覆盖到原有实例。
+
+管理地址为 `https://<LAN_IP>:7500`，FRP 连接端口为 `6000/tcp`。使用可信渠道获取 `/data/ca.crt` 验证面板证书，再使用 `/data/admin.key` 登录。使用主机网络，不会代为设置防火墙。**不要把 7500 或数据目录暴露到公网。** 管理端使用局域网地址；异地设备请先在面板中设置被控端接入域名和端口。
 
 自行构建：仓库根目录执行 `python3 docker/build.py amd64`，然后 `docker build -t frp-perm:local bin/image-amd64`。安装 Go、Python 3 和 Docker 后运行。仅用生成的专用构建目录，不要用数据目录构建。Windows、macOS、Linux 客户端从源码构建；Android 内置经 SHA-256 校验的签名 APK 1.1.0，源码位于 `android/`，重新签名后需要同步更新 `docker/build.py` 中的校验值。绝不把签名私钥放入仓库或镜像。
 
