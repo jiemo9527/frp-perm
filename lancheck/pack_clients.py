@@ -6,7 +6,7 @@ raw=exe.read_bytes();off=struct.unpack_from('<I',raw,60)[0]
 if raw[:2]!=b'MZ' or raw[off:off+6]!=b'PE\x00\x00\x64\x86':raise ValueError('expected Windows amd64 PE')
 # A stock frpc cannot log in here, so make sure the bundled one understands pushed tunnels.
 if b'managed publish: ' not in raw:raise ValueError('build ./cmd/frpc first')
-if sys.platform=='win32' and subprocess.check_output([exe,'-v']).strip()!=b'0.73.0-perm.1':raise ValueError('unexpected frpc version')
+if sys.platform=='win32' and subprocess.check_output([exe,'-v']).strip()!=b'0.73.0-perm.2':raise ValueError('unexpected frpc version')
 common="""$ErrorActionPreference='Stop'; $dir=(Get-Location).ProviderPath; $exe=[IO.Path]::Combine($dir,'frpc.exe'); $running=@(Get-Process -Name frpc -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }); """
 start="""if($running.Count){Write-Host 'FRPC already running in this folder.';exit 0}; & $exe verify -c frpc.toml; if($LASTEXITCODE -ne 0){exit 1}; $log=[IO.Path]::Combine($dir,'frpc.log'); function Lines{@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)}; $n=(Lines).Count; $p=Start-Process -FilePath $exe -ArgumentList '-c','frpc.toml' -WorkingDirectory $dir -WindowStyle Hidden -PassThru; for($i=0;$i -lt 48;$i++){Start-Sleep -Milliseconds 250; $all=Lines; if($all.Count -lt $n){$n=0}; $new=@($all | Select-Object -Skip $n); if($p.HasExited){$new | Select-Object -Last 6 | Write-Host; Write-Host 'FRPC stopped. Details: frpc.log';exit 1}; if($new -match 'login to server success'){Write-Host 'FRPC connected, running in background.';exit 0}}; Write-Host 'FRPC is running in background. Details: frpc.log'"""
 stop="""foreach($p in $running){if(!$p.HasExited -and $p.Path -eq $exe){$p.Kill();if(!$p.WaitForExit(5000)){throw 'Failed to stop FRPC'}}};Write-Host 'FRPC stopped in this folder.'"""
@@ -33,7 +33,7 @@ if '--build' in sys.argv:
     for dest,name in targets.items():
         system,arch=name.removesuffix('.exe').split('-')
         subprocess.run([os.environ.get('GO','go'),'build','-tags=noweb','-trimpath','-buildvcs=false','-ldflags=-s -w','-o','bin/clients/'+name,'./cmd/frpc'],cwd=root,check=True,env=dict(os.environ,CGO_ENABLED='0',GOOS=system,GOARCH=arch,GOARM='7'))
-notes="""FRP LAN · 多平台客户端 0.73.0-perm.1。只能使用本包内的客户端，官方 frpc 无法接入。
+notes="""FRP LAN · 多平台客户端 0.73.0-perm.2。只能使用本包内的客户端，官方 frpc 无法接入。
 本包只属于一个设备。请完整解压到独立的本地目录，切勿把同一设备私钥复制到其他设备。
 根目录：frpc.toml、client.crt、client.key、ca.crt。保留相对目录结构。只更新配置时可单独取这四个文件。
 

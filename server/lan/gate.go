@@ -13,6 +13,7 @@ type State struct {
 	Rules        []Rule
 }
 type Device struct {
+	PendingCert          string         `json:",omitempty"`
 	Custom               *ClientOptions `json:",omitempty"`
 	Disabled, LAN        bool
 	Services             map[string]Service

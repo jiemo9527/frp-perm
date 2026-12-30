@@ -191,12 +191,22 @@ func (vm *Manager) UpdateAll(cfgs []v1.VisitorConfigurer) {
 		if _, ok := vm.cfgs[name]; !ok {
 			vm.cfgs[name] = cfg
 			addNames = append(addNames, name)
+		}
+		if _, running := vm.visitors[name]; !running {
 			_ = vm.startVisitor(cfg)
 		}
 	}
 	if len(addNames) > 0 {
 		xl.Infof("visitor added: %v", addNames)
 	}
+}
+
+// IsRunning checks successful Run, not just presence in the desired configuration.
+func (vm *Manager) IsRunning(name string) bool {
+	vm.mu.RLock()
+	defer vm.mu.RUnlock()
+	_, ok := vm.visitors[name]
+	return ok
 }
 
 // TransferConn transfers a connection to a visitor.

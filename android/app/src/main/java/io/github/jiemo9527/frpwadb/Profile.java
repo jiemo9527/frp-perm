@@ -38,6 +38,10 @@ final class Profile {
   o.put("ca",found.get("ca.crt")).put("cert",found.get("client.crt")).put("key",found.get("client.key"));
   return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
  }
+ Profile renew(String leaf)throws Exception{
+  JSONObject o=new JSONObject(text(raw));o.put("cert",leaf);
+  return restore(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
  static Profile restore(byte[] saved)throws Exception{return new Profile(saved);}
  private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("配置内容不完整，请在面板重新导出");}
  private static String pem(JSONObject o,String k,String kind)throws Exception{

@@ -34,6 +34,7 @@ import (
 
 type Manager struct {
 	proxies            map[string]*Wrapper
+	staleStarts        map[string]int
 	msgTransporter     transport.MessageTransporter
 	inWorkConnCallback func(*v1.ProxyBaseConfig, net.Conn, *msg.StartWorkConn) bool
 	vnetController     *vnet.Controller
@@ -69,9 +70,19 @@ func NewManager(
 }
 
 func (pm *Manager) StartProxy(name string, remoteAddr string, serverRespErr string) error {
-	pm.mu.RLock()
+	pm.mu.Lock()
+	// NewProxyResp has no revision. The server processes NewProxy in order;
+	// drain responses owed to removed managed wrappers before starting a replacement.
+	if pm.staleStarts[name] > 0 {
+		pm.staleStarts[name]--
+		if pm.staleStarts[name] == 0 {
+			delete(pm.staleStarts, name)
+		}
+		pm.mu.Unlock()
+		return fmt.Errorf("ignored obsolete start response for [%s]", name)
+	}
 	pxy, ok := pm.proxies[name]
-	pm.mu.RUnlock()
+	pm.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("proxy [%s] not found", name)
 	}
@@ -203,6 +214,17 @@ func (pm *Manager) UpdateAll(proxyCfgs []v1.ProxyConfigurer) {
 			delPxyNames = append(delPxyNames, name)
 			delete(pm.proxies, name)
 			pxy.Stop()
+			if pm.clientCfg.Metadatas[msg.MetaManaged] == "1" {
+				pxy.mu.RLock()
+				pending := pxy.pendingStarts
+				pxy.mu.RUnlock()
+				if pending > 0 {
+					if pm.staleStarts == nil {
+						pm.staleStarts = make(map[string]int)
+					}
+					pm.staleStarts[name] += pending
+				}
+			}
 		}
 	}
 	if len(delPxyNames) > 0 {

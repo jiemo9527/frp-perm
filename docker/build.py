@@ -17,7 +17,7 @@ def build(osname, cpu, path, pkg):
 
 for name in ['lanfrps','lanhealth']: build('linux',arch,out/name,name)
 apk = (root/'docker/FRP-WADB.apk').read_bytes()
-if hashlib.sha256(apk).hexdigest()!='9587225145ebd6dff8f3d5b091927d8fb87b883bcc8b57cb9ee8a812a5fdc52a': raise SystemExit('Unexpected APK digest')
+if hashlib.sha256(apk).hexdigest()!='347a64f6be2a63bb7c63c9034fef3eb0f25a383fa169f49540a0826da3eaabc4': raise SystemExit('Unexpected APK digest')
 (root/'bin/clients').mkdir(exist_ok=True)
 (root/'bin/FRP-WADB.apk').write_bytes(apk)
 with zipfile.ZipFile(io.BytesIO(apk)) as z:

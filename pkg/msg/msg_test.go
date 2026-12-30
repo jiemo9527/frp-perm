@@ -43,8 +43,10 @@ func TestV1MessageTypeIDsAreStable(t *testing.T) {
 }
 
 func TestMessageTypeMapIsCompleteAndUnique(t *testing.T) {
-	require.Len(t, msgTypeMap, 19)
+	require.Len(t, msgTypeMap, 20)
 	require.Equal(t, byte('L'), TypeManagedConfig)
+	require.Equal(t, byte('R'), TypeManagedReport)
+	require.IsType(t, ManagedReport{}, msgTypeMap[TypeManagedReport])
 	require.IsType(t, ManagedConfig{}, msgTypeMap[TypeManagedConfig])
 
 	msgTypes := make(map[reflect.Type]struct{}, len(msgTypeMap))

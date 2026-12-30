@@ -725,13 +725,19 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			})
 		}); err != nil {
 			xl.Warnf("complete control login error: %v", err)
+			if svr.gate != nil {
+				svr.gate.Offline(ctl.runID, "登录响应中断")
+			}
 			svr.ctlManager.Remove(ctl)
 			_ = ctl.Close()
 			return
 		}
 		if svr.gate != nil {
-			svr.gate.Online(ctl.runID, m.User, func(c *msg.ManagedConfig) error { return ctl.msgDispatcher.Send(c) })
-			go func() { ctl.WaitClosed(); svr.gate.Online(ctl.runID, "", nil) }()
+			if !svr.gate.StartReserved(ctl.runID, m.User, m.Metas["perm_report"] == "1", func(c *msg.ManagedConfig) error { return ctl.msgDispatcher.Send(c) }) {
+				_ = ctl.Close()
+				return
+			}
+			go func() { ctl.WaitClosed(); svr.gate.Offline(ctl.runID, "控制连接已关闭") }()
 		}
 	case *msg.NewWorkConn:
 		if err := svr.RegisterWorkConn(
@@ -1116,8 +1122,9 @@ func (svr *Service) RegisterControl(
 	// Check auth.
 	authVerifier := svr.auth.Verifier
 	block := svr.encBlock
+	var token string
 	if svr.gate != nil {
-		token := svr.gate.Token(loginMsg.User)
+		token = svr.gate.Token(loginMsg.User)
 		if internal || token == "" {
 			return nil, fmt.Errorf("device disabled")
 		}
@@ -1138,6 +1145,17 @@ func (svr *Service) RegisterControl(
 		return nil, err
 	}
 
+	registered := false
+	if svr.gate != nil {
+		if err := svr.gate.Reserve(loginMsg, ctlConn.RemoteAddr().String(), token); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if !registered {
+				svr.gate.Offline(loginMsg.RunID, "登录失败")
+			}
+		}()
+	}
 	ctl, err := NewControl(ctx, &SessionContext{
 		RC:              svr.rc,
 		PxyManager:      svr.pxyManager,
@@ -1171,6 +1189,7 @@ func (svr *Service) RegisterControl(
 		return ctl, errControlReplaced
 	}
 
+	registered = true
 	return ctl, nil
 }
 

@@ -780,6 +780,9 @@ func (ctl *Control) checkHeartbeat(timeout time.Duration) {
 	ctl.stopRunningLocked()
 	ctl.lifecycleMu.Unlock()
 	xl := ctl.xl
+	if ctl.gate != nil {
+		ctl.gate.Offline(ctl.runID, "心跳超时")
+	}
 	xl.Warnf("heartbeat timeout")
 	_ = ctl.Close()
 }
@@ -861,6 +864,12 @@ func (ctl *Control) worker() {
 func (ctl *Control) registerMsgHandlers() {
 	ctl.msgDispatcher.RegisterHandler(&msg.NewProxy{}, ctl.handleNewProxy)
 	ctl.msgDispatcher.RegisterHandler(&msg.Ping{}, ctl.handlePing)
+	// Gate is assigned after NewControl has registered handlers, before Run.
+	ctl.msgDispatcher.RegisterHandler(&msg.ManagedReport{}, func(m msg.Message) {
+		if ctl.gate != nil {
+			ctl.gate.Report(ctl.runID, m.(*msg.ManagedReport))
+		}
+	})
 	ctl.msgDispatcher.RegisterHandler(&msg.NatHoleVisitor{}, msg.AsyncHandler(ctl.handleNatHoleVisitor))
 	ctl.msgDispatcher.RegisterHandler(&msg.NatHoleClient{}, msg.AsyncHandler(ctl.handleNatHoleClient))
 	ctl.msgDispatcher.RegisterHandler(&msg.NatHoleReport{}, msg.AsyncHandler(ctl.handleNatHoleReport))
@@ -932,6 +941,9 @@ func (ctl *Control) handlePing(m msg.Message) {
 		return
 	}
 	ctl.recordPing()
+	if ctl.gate != nil {
+		ctl.gate.Heartbeat(ctl.runID)
+	}
 	xl.Debugf("receive heartbeat")
 	_ = ctl.msgDispatcher.Send(&msg.Pong{})
 }

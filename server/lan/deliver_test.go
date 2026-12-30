@@ -23,7 +23,13 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 	}
 	watch := func(run, id string) func(publish, visit int) *msg.ManagedConfig {
 		ch := make(chan *msg.ManagedConfig, 20)
-		g.Online(run, id, func(c *msg.ManagedConfig) error { ch <- c; return nil })
+		if err := g.Reserve(&msg.Login{RunID: run, User: id}, "127.0.0.1:88", g.Token(id)); err != nil {
+			t.Fatal(err)
+		}
+		if !g.StartReserved(run, id, true, func(c *msg.ManagedConfig) error { ch <- c; return nil }) {
+			t.Fatal("not started")
+		}
+		t.Cleanup(func() { g.Offline(run, "test end") })
 		return func(publish, visit int) *msg.ManagedConfig {
 			t.Helper()
 			for {
@@ -62,8 +68,10 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 	pc(0, 1)
 	apply(Edit{Op: "revoke", From: "pc", Target: "phone.wadb"})
 	pc(0, 0)
-	g.Online("1", "", nil)
-	if len(g.peers) != 2 {
+	g.Offline("1", "test end")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.peers) != 1 || g.peers["2"] == nil || g.peers["3"] != nil {
 		t.Fatal("peer leak")
 	}
 }

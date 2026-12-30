@@ -40,6 +40,7 @@ client.key
 # LAN instance state & credentials
 lan-data/
 admin.key
+admin-sessions.json
 server.key
 policy.json
 .pending-*
@@ -71,6 +72,8 @@ CLAUDE.md
 /frpc.toml
 /frps.toml
 /docker/data/
+traffic.json
+.renew-*
 .cache/
 node_modules/
 .claude/

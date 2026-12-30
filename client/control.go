@@ -72,6 +72,8 @@ type Control struct {
 	// manage all visitors
 	vm *visitor.Manager
 
+	managed managedState
+
 	doneCh           chan struct{}
 	closeSessionOnce sync.Once
 
@@ -106,6 +108,7 @@ func NewControl(ctx context.Context, sessionCtx *SessionContext) (*Control, erro
 		doneCh:     make(chan struct{}),
 	}
 	ctl.lastPong.Store(time.Now())
+	ctl.managed.wake = make(chan struct{}, 1)
 
 	ctl.msgDispatcher = msg.NewDispatcher(sessionCtx.Conn)
 	ctl.registerMsgHandlers()
@@ -127,6 +130,7 @@ func NewControl(ctx context.Context, sessionCtx *SessionContext) (*Control, erro
 func (ctl *Control) Run(proxyCfgs []v1.ProxyConfigurer, visitorCfgs []v1.VisitorConfigurer) {
 	go ctl.worker()
 	if isManaged(ctl.sessionCtx.Common) {
+		go ctl.managedReporter()
 		return // Tunnels come from the server only. Static ones could overwrite a newer push.
 	}
 
@@ -192,6 +196,9 @@ func (ctl *Control) handleNewProxyResp(m msg.Message) {
 	// Start a new proxy handler if no error got
 	proxyName := naming.StripUserPrefix(ctl.sessionCtx.Common.User, inMsg.ProxyName)
 	err := ctl.pm.StartProxy(proxyName, inMsg.RemoteAddr, inMsg.Error)
+	if isManaged(ctl.sessionCtx.Common) {
+		ctl.requestManagedReport()
+	}
 	if err != nil {
 		xl.Warnf("[%s] start error: %v", proxyName, err)
 	} else {
@@ -346,6 +353,10 @@ func (ctl *Control) worker() {
 }
 
 func (ctl *Control) UpdateAllConfigurer(proxyCfgs []v1.ProxyConfigurer, visitorCfgs []v1.VisitorConfigurer) error {
+	// Local reloads must not replace a managed snapshot.
+	if ctl.sessionCtx != nil && ctl.sessionCtx.Common != nil && isManaged(ctl.sessionCtx.Common) {
+		return nil
+	}
 	ctl.vm.UpdateAll(visitorCfgs)
 	ctl.pm.UpdateAll(proxyCfgs)
 	return nil

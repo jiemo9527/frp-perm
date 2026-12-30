@@ -79,6 +79,7 @@ type Wrapper struct {
 	vnetController *vnet.Controller
 
 	health           uint32
+	pendingStarts    int
 	lastSendStartMsg time.Time
 	lastStartErr     time.Time
 	closeCh          chan struct{}
@@ -139,6 +140,9 @@ func (pw *Wrapper) SetInWorkConnCallback(cb func(*v1.ProxyBaseConfig, net.Conn, 
 func (pw *Wrapper) SetRunningStatus(remoteAddr string, respErr string) error {
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
+	if pw.pendingStarts > 0 {
+		pw.pendingStarts--
+	}
 	if pw.Phase != ProxyPhaseWaitStart {
 		return fmt.Errorf("status not wait start, ignore start message")
 	}
@@ -214,9 +218,11 @@ func (pw *Wrapper) checkWorker() {
 				pw.Cfg.MarshalToMsg(&newProxyMsg)
 				newProxyMsg.ProxyName = pw.wireName
 				pw.lastSendStartMsg = now
-				_ = pw.handler(&event.StartProxyPayload{
+				if err := pw.handler(&event.StartProxyPayload{
 					NewProxyMsg: &newProxyMsg,
-				})
+				}); err == nil {
+					pw.pendingStarts++
+				}
 			}
 			pw.mu.Unlock()
 		} else {

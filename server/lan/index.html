@@ -241,7 +241,10 @@
       padding: 24px;
       color: inherit;
     }
+    dialog:modal { overscroll-behavior: contain; overflow-wrap: anywhere; }
     dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
       background: #0b283e72;
     }
     dialog h2 {
@@ -307,10 +310,10 @@
       font-size: 13px;
       margin-bottom: 16px;
     }
-    #login details {
-      margin-top: 20px;
-      font-size: 13px;
-    }
+    .secretRow { display:flex; align-items:center; gap:8px; }
+    #login .secretRow input { flex:1; min-width:0; margin:0; }
+    #login #toggleSecret { width:auto; margin:0; white-space:nowrap; }
+    #secret::-ms-reveal { display:none; }
     summary {
       cursor: pointer;
     }
@@ -541,6 +544,40 @@
         font-size: 13px;
       }
     }
+    .amber { color: #835419; background: #fff2d8; }
+    .telemetry { margin-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .telemetry summary { color: var(--t); padding-block: 8px; font-weight: 600; }
+    .telemetry summary span { margin-left: 8px; font-weight: 400; }
+    .telemetry h4 { margin: 14px 0 6px; font-size: 14px; }
+    .facts, .traffic {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+      background: #f4f8f9;
+      padding: 12px 14px;
+      gap: 12px;
+      border-radius: 9px;
+      margin: 0;
+    }
+    .facts dt, .traffic small { color: var(--sub); font-size: 12px; display: block; }
+    .facts dd { margin: 2px 0 0; }
+    .traffic b { color: var(--t); margin-right: 10px; }
+    .telemetry .bar { padding-block: 7px; border-bottom: 1px solid var(--ln); }
+    .telemetry .actions { margin-top: 10px; }
+    .channels { font-size: 13px; margin-top: 7px; gap: 6px; }
+    #platformList { border: 0; padding: 0; margin: 14px 0; min-width: 0; }
+    #platformList label { cursor: pointer; margin: 0; padding: 10px 6px; }
+    #platformList .only { border-radius: 8px; background: #eff6f6; margin-top: 6px; }
+    #onlyHelp { margin-top: 5px; }
+    button.primary.risk { background: #a53827; border-color: #a53827; }
+    @media (max-width: 720px) {
+      .telemetry summary { padding-block: 12px; }
+      .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .facts .wide { grid-column: 1 / -1; }
+      .traffic > div { display: grid; grid-template-columns: 46px 1fr 1fr; }
+      .traffic b { margin: 0; }
+      .telemetry .actions button { flex: 1; }
+      .telemetry .row, #devices .row { gap: 6px; }
+    }
   </style>
   <header>
     <div>
@@ -562,24 +599,17 @@
       <div class="lead">LAN / ACCESS</div>
       <h1>设备与访问</h1>
       <p>
-        选择管理密钥文件，查看设备并设置互访权限。刷新本标签页无需重新登录，会话最长
-        12 小时，浏览器不保存管理密钥。
+        输入或粘贴管理密钥，查看设备并设置互访权限。同一浏览器下会话有效期为
+        72 小时，刷新和服务升级后可继续使用，只保存临时会话，不保存管理密钥。
       </p>
-      <input id="file" type="file" hidden /><button class="primary" id="pick">
-        选择 admin.key
-      </button>
-      <details>
-        <summary>手动输入管理密钥</summary>
-        <form id="unlock">
-          <label
-            >管理密钥<input
-              type="password"
-              id="secret"
-              autocomplete="off"
-              required /></label
-          ><button>进入面板</button>
-        </form>
-      </details>
+      <form id="unlock">
+        <label for="secret">管理密钥</label>
+        <div class="secretRow">
+          <input id="secret" type="password" placeholder="输入或粘贴管理密钥" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+          <button type="button" id="toggleSecret" aria-controls="secret">显示</button>
+        </div>
+        <button class="primary" type="submit">进入面板</button>
+      </form>
       <div role="alert" id="error" class="err"></div>
       <small
         >首次启动时，服务端在数据目录生成
@@ -590,7 +620,7 @@
       <div class="bar title">
         <div>
           <h1>设备与访问</h1>
-          <p>管理端可访问全部被控设备的服务。被控设备之间默认隔离，需要时单独放行。修改立即生效，无需重新导出。</p>
+          <p>管理端可访问全部被控设备的服务。被控设备之间默认隔离，需要时单独放行。服务和权限变更会自动下发。</p>
         </div>
         <button id="refresh">刷新状态</button>
       </div>
@@ -640,8 +670,7 @@
           <div>
             <h2>接入设备</h2>
             <p>
-              导出时可多选 Windows、Android、macOS 和 Linux，打包成一个 ZIP。
-              手机安装 APK 后直接导入整个 ZIP。每台设备只需导出一次，之后的服务和权限由服务端下发。
+              首次接入可多选平台打包，已有客户端可仅导出配置。手机安装 APK 后直接导入 ZIP。
             </p>
           </div>
           <button class="primary" data-op="add">添加设备</button>
@@ -723,7 +752,7 @@
             <dl id="runtime"></dl>
             <h3>访问策略</h3>
             <p>
-              管理端自动可访问全部服务，被控设备之间默认隔离。登录会话最长 12 小时。
+              管理端自动可访问全部服务，被控设备之间默认隔离。登录会话最长 72 小时。
             </p>
           </div>
         </div>
@@ -788,12 +817,29 @@
       return res;
     }
     const storageName = "frp.lan.session";
+    let expiryTimer;
+    function keepSession(session) {
+      clearTimeout(expiryTimer);
+      key = session.Session;
+      expiryTimer = setTimeout(() => logout(), Math.max(0, session.Expires - Date.now()));
+    }
+    function restoreSession(raw) {
+      if (!raw) return;
+      try {
+        const s = JSON.parse(raw);
+        if (!/^[0-9a-f]{64}$/.test(s.Session) || !Number.isSafeInteger(s.Expires)) return;
+        if (s.Expires <= Date.now()) return;
+        keepSession(s);
+        load();
+      } catch {}
+    }
     async function signIn(credential) {
       try {
         const r = await api("login", {}, credential);
-        key = (await r.json()).Session;
+        const session = await r.json();
+        keepSession(session);
         try {
-          sessionStorage.setItem(storageName, key);
+          localStorage.setItem(storageName, JSON.stringify(session));
         } catch {
           say("浏览器禁止会话存储，刷新需重新登录");
         }
@@ -802,9 +848,10 @@
         $("error").textContent = err.message;
       }
     }
-    function logout() {
+    function logout(clear = true) {
+      clearTimeout(expiryTimer);
       try {
-        sessionStorage.removeItem(storageName);
+        if (clear && JSON.parse(localStorage.getItem(storageName))?.Session === key) localStorage.removeItem(storageName);
       } catch {}
       key = "";
       state = null;
@@ -847,21 +894,16 @@
           : e.message;
       }
     }
-    $("pick").onclick = () => $("file").click();
-    $("file").onchange = async (e) => {
-      const f = e.target.files[0];
-      e.target.value = "";
-      if (!f) return;
-      if (f.size > 128) {
-        $("error").textContent = "请选择 admin.key";
-        return;
-      }
-      await signIn((await f.text()).trim());
-    };
+    function revealSecret(visible) {
+      $("secret").type = visible ? "text" : "password";
+      $("toggleSecret").textContent = visible ? "隐藏" : "显示";
+    }
+    $("toggleSecret").onclick = () => revealSecret($("secret").type === "password");
     $("unlock").onsubmit = (e) => {
       e.preventDefault();
       const credential = $("secret").value.trim();
       $("secret").value = "";
+      revealSecret(false);
       signIn(credential);
     };
     $("logout").onclick = async () => {
@@ -874,12 +916,17 @@
       }
     };
     try {
-      key = sessionStorage.getItem(storageName) || "";
+      sessionStorage.removeItem(storageName);
+      restoreSession(localStorage.getItem(storageName));
     } catch {}
-    if (key) load();
+    window.addEventListener("storage", e => {
+      if (e.key !== storageName && e.key !== null) return;
+      logout(false);
+      restoreSession(e.newValue);
+    });
     $("refresh").onclick = load;
     setInterval(() => {
-      if (state && !dialog.open && !document.hidden) load();
+      if (key && !dialog.open && !document.hidden) load();
     }, 6000);
     function btn(op, label, id = "", arg = "", danger = false) {
       return `<button class="quiet ${danger ? "danger" : ""}" data-op="${op}" data-id="${esc(id)}" data-arg="${esc(arg)}">${label}</button>`;
@@ -983,7 +1030,7 @@
               .includes(q)
           )
             return "";
-          return `<div class="entry bar"><div><div class="row"><b>${name(src)}</b><span class="arrow">→</span><b>${name(d)}</b><span class="tag">${esc(n)}</span><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small></div><div class="row serviceLine"><code>${["http", "https", "ws", "wss"].includes(s.Protocol) ? s.Protocol + "://" : ""}127.0.0.1:${s.Bind}</code><small>${esc(src.ID)} → ${esc(d.ID)}:${s.Port}</small></div></div>${btn("revoke", "撤销", r.From, r.Target, true)}</div>`;
+          return `<div class="entry bar"><div><div class="row"><b>${name(src)}</b><span class="arrow">→</span><b>${name(d)}</b><span class="tag">${esc(n)}</span><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small></div><div class="row serviceLine"><code>${["http", "https", "ws", "wss"].includes(s.Protocol) ? s.Protocol + "://" : ""}127.0.0.1:${esc(s.Bind)}</code><small>${esc(src.ID)} → ${esc(d.ID)}:${esc(s.Port)}</small></div></div>${btn("revoke", "撤销", r.From, r.Target, true)}</div>`;
         })
         .filter(Boolean);
       $("ruleCount").textContent = rows.length + " / " + rules.length + " 条";
@@ -992,6 +1039,74 @@
         `<div class="empty"><h3>${rules.length ? "未找到匹配的规则" : "尚未添加规则"}</h3><p>${rules.length ? "试试其他设备名称或端口。" : "被控设备之间默认隔离，管理端访问不需要规则。"}</p></div>`;
     }
     $("ruleSearch").oninput = renderRules;
+    const statusLabels = {
+      ok: ["可达"], registered: ["已注册", "gray"], pending: ["等待中", "amber"],
+      unreachable: ["不可达", "red"], publish_failed: ["发布失败", "red"],
+      offline: ["离线", "gray"], disabled: ["已停用", "gray"], unknown: ["未知", "gray"],
+      synced: ["已同步"], failed: ["同步失败", "red"], unsupported: ["不支持同步", "gray"],
+      listening: ["监听中"], bind_failed: ["绑定失败", "red"],
+    };
+    function badge(status, prefix = "") {
+      const [text, tone = ""] = Object.hasOwn(statusLabels, status)
+        ? statusLabels[status] : statusLabels.unknown;
+      return `<span class="tag ${tone}">${esc(prefix)}${text}</span>`;
+    }
+    function availability(s) {
+      const udp = s.Tunnel.includes("sudp");
+      const channels = Object.entries(s.Channels || {}).map(([wire, value]) => {
+        const isUDP = s.Tunnel === "sudp" || wire.endsWith(".udp");
+        return badge(isUDP && value === "ok" ? "registered" : value, isUDP ? "UDP · " : "TCP · ");
+      });
+      const overall = udp && s.Status === "ok" ? "registered" : s.Status;
+      return `<div class="row channels">${channels.length > 1 ? channels.join("") : badge(overall, "服务 · ")}
+        ${udp ? "<small>UDP 仅显示注册状态，未验证实际可达性。</small>" : ""}</div>`;
+    }
+    const dateTime = new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
+      minute: "2-digit", second: "2-digit", hour12: false,
+    });
+    function stamp(seconds) {
+      const date = new Date(seconds * 1000);
+      return seconds > 0 && Number.isFinite(date.getTime()) ? dateTime.format(date) : "—";
+    }
+    function bytes(value) {
+      const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+      let i = 0, n = Number(value) || 0;
+      while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+      return `${Number(n.toFixed(2))} ${units[i]}`;
+    }
+    function deviceDetails(d, expanded) {
+      const i = d.Info || {}, active = i.Active ?? 0;
+      const facts = [
+        ["接入 IP", i.IP], ["系统 / 架构", [i.OS, i.Arch].filter(Boolean).join(" / ")],
+        ["客户端版本", i.Version], ["上线时间", stamp(i.Since)], ["最近心跳", stamp(i.Heartbeat)],
+        ["最后在线", stamp(i.LastSeen)], ["上次断开", stamp(i.Disconnected)],
+        ["断开原因", i.Reason], ["证书到期", i.Expires ? stamp(i.Expires) + (i.Expires*1000>Date.now()?` · 剩余 ${Math.ceil((i.Expires*1000-Date.now())/86400000)} 天`:" · 已过期") : "—"],
+        ["下发版本", i.Revision], ["已确认版本", i.Ack],
+      ].map(([label, value]) => `<div class="${value?.length > 24 ? "wide" : ""}"><dt>${label}</dt><dd>${esc(value || "—")}</dd></div>`).join("");
+      const warnings = [
+        i.Error && `同步错误：${i.Error}`, i.RenewError && `续期失败：${i.RenewError}`,
+        i.DuplicateAt && `重复登录：${stamp(i.DuplicateAt)} · ${i.DuplicateIP || "来源未知"}`,
+      ].filter(Boolean).map(text => `<p class="err">${esc(text)}</p>`).join("");
+      const traffic = [["实时", i.UpRate, i.DownRate, "/s"], ["今日", i.TodayUp, i.TodayDown, ""],
+        ["累计", i.TotalUp, i.TotalDown, ""]].map(([label, up, down, unit]) =>
+          `<div><small>${label}</small><b>↑ ${bytes(up)}${unit}</b><span>↓ ${bytes(down)}${unit}</span></div>`).join("");
+      const visits = Object.entries(i.Visits || {}).map(([wire, status]) =>
+        `<div class="bar"><code>${esc(wire)}</code>${badge(status)}</div>`).join("");
+      const connections = (i.Connections || []).map(c =>
+        `<div class="bar"><div><code>${esc(c.From)} → ${esc(c.Target)}</code><br><small>开始于 ${stamp(c.Since)}</small></div>
+          <span>↑ ${bytes(c.Up)}　↓ ${bytes(c.Down)}</span></div>`).join("");
+      return `<details class="telemetry" data-id="${esc(d.ID)}" ${expanded ? "open" : ""}>
+        <summary>设备详情<span class="sub">${esc(active)} 个连接</span>${badge(i.Sync, "配置 · ")}
+          ${i.RenewError || i.DuplicateAt ? '<span class="tag amber">身份提醒</span>' : ""}</summary>
+        <dl class="facts">${facts}</dl>${warnings}
+        <h4>设备流量 <small>↑ 上传　↓ 下载</small></h4><div class="traffic">${traffic}</div>
+        <h4>活动连接 · ${esc(active)}</h4>${connections || '<p>暂无连接记录</p>'}
+        <h4>访问端监听</h4>${visits || '<p>暂无监听记录</p>'}
+        <div class="actions">${d.Online ? btn("kick", "断开连接", d.ID, "", true) : ""}
+          ${btn("resetidentity", "重置身份", d.ID, "", true)}</div>
+      </details>`;
+    }
     function renderMore() {
       const { Runtime: rt, Devices: D } = state;
       if (!drafting) fillSettings();
@@ -1013,7 +1128,7 @@
         D.flatMap((d) =>
           d.Services.map(
             (s) =>
-              `<div class="entry bar"><div><div class="row"><h3>${esc(s.Name)}</h3><b>${name(d)}</b><small>${esc(d.ID)}</small><span class="tag ${d.Disabled ? "gray" : ""}">${d.Disabled ? "设备停用" : d.Online ? "在线" : "设备离线"}</span></div><div class="row serviceLine"><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small><code>127.0.0.1:${s.Bind} → ${d.ID}:${s.Port}</code></div></div><div class="actions">${d.Disabled ? "" : btn("update", "编辑服务", d.ID, s.Name)}${btn("drop", "移除", d.ID, s.Name, true)}</div></div>`,
+              `<div class="entry bar"><div><div class="row"><h3>${esc(s.Name)}</h3><b>${name(d)}</b><small>${esc(d.ID)}</small><span class="tag ${d.Disabled ? "gray" : ""}">${d.Disabled ? "设备停用" : d.Online ? "设备在线" : "设备离线"}</span></div><div class="row serviceLine"><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small><code>127.0.0.1:${esc(s.Bind)} → ${esc(d.ID)}:${esc(s.Port)}</code></div>${availability(s)}</div><div class="actions">${d.Disabled ? "" : btn("update", "编辑服务", d.ID, s.Name)}${btn("drop", "移除", d.ID, s.Name, true)}</div></div>`,
           ),
         ).join("") ||
         `<div class="empty"><h3>还没有服务</h3><p>${canAdd ? "添加后管理端即可访问。" : "请先在「设备」中添加或启用被控端。"}</p></div>`;
@@ -1030,16 +1145,25 @@
         ["活动连接", state.Streams],
       ]
         .map(
-          ([k, v]) => `<div><small>${k}</small><b class="num">${v}</b></div>`,
+          ([k, v]) => `<div><small>${k}</small><b class="num">${esc(v)}</b></div>`,
         )
         .join("");
+      const focus = document.activeElement;
+      const expanded = new Set(Array.from($("devices").querySelectorAll("details[open]"), el => el.dataset.id));
       $("devices").innerHTML =
         D.map(
           (d) =>
-            `<div class="entry"><div class="bar"><div class="row"><h3>${name(d)}</h3>${d.Custom ? `<span class="tag">独立配置</span>` : ""}${d.Label ? `<code>${esc(d.ID)}</code>` : ""}<span class="tag ${d.Disabled ? "red" : d.Online ? "" : "gray"}">${d.Disabled ? "已停用" : d.Online ? "在线" : "离线"}</span><small>${d.LAN ? "局域网管理端 · 仅访问" : "被控端 · 可发布服务"}</small></div><div class="actions">${!d.LAN && !d.Disabled ? btn("service", "添加服务", d.ID) : d.LAN && !d.Disabled ? btn("publisher", "改为被控端", d.ID) : ""}${!d.Disabled ? btn("config", "编辑配置", d.ID) + btn("profile", "导出", d.ID) : ""}${btn("device", "编辑设备", d.ID)}${d.Disabled ? btn("enable", "启用", d.ID) : btn("disable", "停用", d.ID)}${btn("remove", "删除", d.ID, "", true)}</div></div></div>`,
+            `<div class="entry"><div class="bar"><div class="row"><h3>${name(d)}</h3>${d.Custom ? `<span class="tag">独立配置</span>` : ""}${d.Label ? `<code>${esc(d.ID)}</code>` : ""}<span class="tag ${d.Disabled ? "red" : d.Online ? "" : "gray"}">${d.Disabled ? "已停用" : d.Online ? "在线" : "离线"}</span><small>${d.LAN ? "局域网管理端 · 仅访问" : "被控端 · 可发布服务"}</small></div><div class="actions">${!d.LAN && !d.Disabled ? btn("service", "添加服务", d.ID) : d.LAN && !d.Disabled ? btn("publisher", "改为被控端", d.ID) : ""}${!d.Disabled ? btn("config", "编辑配置", d.ID) + btn("profile", "导出", d.ID) : ""}${btn("device", "编辑设备", d.ID)}${d.Disabled ? btn("enable", "启用", d.ID) : btn("disable", "停用", d.ID)}${btn("remove", "删除", d.ID, "", true)}</div></div>${deviceDetails(d, expanded.has(d.ID))}</div>`,
         ).join("") ||
         '<div class="empty"><h3>还没有接入设备</h3><p>先添加设备，再给被控设备添加服务。</p></div>';
       renderMore();
+      // Polling changes counters frequently; keep keyboard focus on the same action.
+      if (focus && !focus.isConnected && focus.closest("[data-id]")) {
+        const selector = focus.matches("summary") ? "details > summary" : "button[data-op]";
+        const identity = el => JSON.stringify(el.closest("[data-id]")?.dataset);
+        const next = Array.from($("app").querySelectorAll(selector)).find(el => identity(el) === identity(focus));
+        next?.focus({ preventScroll: true });
+      }
     }
     const idInput = (key, title, ph) =>
       `<label>${title}<input name="${key}" required maxlength="31" pattern="[a-z][a-z0-9_\\-]{0,30}" placeholder="${ph}" title="小写字母开头，可含数字、下划线和短横线"></label>`;
@@ -1051,6 +1175,9 @@
       $("save").textContent = ok;
       $("save").disabled = false;
       $("invalid").textContent = "";
+      const risky = ["kick", "resetidentity"].includes(action.Op);
+      $("cancel").autofocus = risky;
+      $("save").classList.toggle("risk", risky);
       dialog.showModal();
     }
     function targets() {
@@ -1065,7 +1192,7 @@
                 ),
             ).map(
               (s) =>
-                `<option value="${d.ID}.${s.Name}">${name(d)} / ${d.ID} · ${s.Name} / ${esc(s.Tunnel.toUpperCase())} :${s.Port}</option>`,
+                `<option value="${esc(d.ID)}.${esc(s.Name)}">${name(d)} / ${esc(d.ID)} · ${esc(s.Name)} / ${esc(s.Tunnel.toUpperCase())} :${esc(s.Port)}</option>`,
             ),
       );
       $("target").innerHTML =
@@ -1160,7 +1287,7 @@
               )
                 .map(
                   (x) =>
-                    `<option value="${x.ID}">${name(x)} / ${x.ID}</option>`,
+                    `<option value="${esc(x.ID)}">${name(x)} / ${esc(x.ID)}</option>`,
                 )
                 .join("")}</select>`) +
             `<label for="protocol">协议类型</label><select name="Protocol" id="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="tcp+udp">TCP + UDP</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="ws">WebSocket</option><option value="wss">WebSocket TLS</option></select>
@@ -1262,7 +1389,7 @@
         if (D.length < 2) return say("至少需要两台启用的被控设备；管理端访问不用加规则");
         openForm(
           "放行被控设备互访",
-          `<label for="from">来源设备</label><select id="from" name="From">${D.map((x) => `<option value="${x.ID}">${name(x)} / ${x.ID}</option>`).join("")}</select><label for="target">目标设备与服务</label><select id="target" name="Target" required></select><p id="hint"></p>`,
+          `<label for="from">来源设备</label><select id="from" name="From">${D.map((x) => `<option value="${esc(x.ID)}">${name(x)} / ${esc(x.ID)}</option>`).join("")}</select><label for="target">目标设备与服务</label><select id="target" name="Target" required></select><p id="hint"></p>`,
           "确认放行",
         );
         $("from").onchange = targets;
@@ -1270,29 +1397,58 @@
         return;
       }
       if (op === "profile") {
-        openForm("导出客户端", `<p style="overflow-wrap:anywhere">${name(d)} · 可多选，配置和证书自动包含在 ZIP 中。</p>
-          <fieldset id="platformList" style="border:0;padding:0;margin:14px 0;min-width:0">
-          <legend>客户端类型</legend>
-          ${[["Windows","Windows x64"],["Android","Android APK"],["macOS","macOS"],["Linux","Linux"]].map(([value,title])=>`<label style="cursor:pointer;margin:0;padding:10px 0"><input type="checkbox" name="platform" value="${value}"> ${title}</label>`).join("")}
-          </fieldset><div class="bar"><button type="button" id="pickAll">全选</button><small id="pickCount" aria-live="polite"></small></div>`,"下载 ZIP");
-        const boxes = [...$("platformList").querySelectorAll("input")];
-        const update = () => {
-          const n = boxes.filter(b=>b.checked).length;
-          $("pickCount").textContent = `已选 ${n} 项`;
-          $("pickAll").textContent = n===boxes.length ? "取消全选" : "全选";
-          $("save").disabled = !n;
+        openForm("导出客户端", `<p>${name(d)} · ZIP 含设备私钥，请勿分享或在多台设备上使用。</p>
+          <fieldset id="platformList">
+          <legend>客户端平台（可多选，含配置和证书）</legend>
+          ${[["Windows","Windows x64"],["Android","Android APK"],["macOS","macOS"],["Linux","Linux"]].map(([value,title])=>`<label><input type="checkbox" name="platform" value="${value}"> ${title}</label>`).join("")}
+          <div class="bar"><button type="button" id="pickAll">全选</button><small id="pickCount" aria-live="polite"></small></div>
+          <label class="only"><input type="checkbox" id="onlyConfig" aria-describedby="onlyHelp"> 仅配置</label>
+          <p id="onlyHelp">适合已安装客户端的设备。仅含 frpc.toml 和证书、私钥，共 4 个文件。与平台选项互斥。</p>
+          </fieldset>
+          ${location.protocol === "https:" ? '<button type="button" id="qrIssue">生成一次性配置二维码</button><div id="qrResult" aria-live="polite"></div>' : ''}`, "下载 ZIP");
+        const qr=$("qrIssue");
+        if(qr){
+          let expiry;
+          const panel=$("qrResult");
+          dialog.addEventListener("close",()=>{clearTimeout(expiry);panel.replaceChildren()},{once:true});
+          qr.onclick=async()=>{
+            const req=action;qr.disabled=true;clearTimeout(expiry);panel.textContent="正在生成…";
+            try{
+              const data=await (await api("pair",{ID:id})).json();
+              if(!dialog.open||action!==req)return;
+              const img=document.createElement("img");img.alt="两分钟内有效的设备配置二维码";
+              img.src=data.Image;img.style.cssText="display:block;width:min(100%,248px);margin:auto";
+              const hint=document.createElement("p");hint.textContent="同一管理网段扫码，2 分钟内限领一次。请确认管理证书可信，下载后在 APK 导入 ZIP。不要转发。";
+              panel.replaceChildren(img,hint);qr.textContent="重新生成二维码";
+              expiry=setTimeout(()=>panel.textContent="二维码已过期，请重新生成。",data.TTL*1000);
+            } catch(err){panel.textContent=err.message}finally{qr.disabled=false}
+          };
+        }
+        const boxes = [...$("platformList").querySelectorAll('[name="platform"]')], only = $("onlyConfig");
+        const update = (e) => {
+          if (e?.target === only) boxes.forEach(b => b.checked = false);
+          else only.checked = false;
+          const n = boxes.filter(b => b.checked).length;
+          $("pickCount").textContent = only.checked ? "仅配置" : `已选 ${n} 个平台`;
+          $("pickAll").textContent = n === boxes.length ? "取消全选" : "全选";
+          $("save").disabled = !n && !only.checked;
+          $("invalid").textContent = "";
         };
         $("pickAll").onclick = () => {
-          const select = !boxes.every(b=>b.checked);
-          boxes.forEach(b=>b.checked=select);update();
+          const select = !boxes.every(b => b.checked);
+          boxes.forEach(b => b.checked = select);
+          update();
         };
         $("fields").oninput = update;
-        update();boxes[0].focus();
+        update();
+        boxes[0].focus();
         return;
       }
       if (op === "revoke") action = { Op: op, From: id, Target: arg };
       if (op === "drop") action.Service = arg;
       const [verb, msg] = {
+        kick: ["断开连接", `断开 ${d.Label || id}（${id}）的当前连接，正在使用的服务会中断。客户端可能自动重连。如需阻止重连，请停用设备。`],
+        resetidentity: ["重置身份", `重置 ${d.Label || id}（${id}）的身份将断开连接，旧证书和配置包将失效。此操作不可撤销，必须重新导出配置并替换或重新导入后才能接入。`],
         publisher: [
           "转换",
           `将 ${id} 从管理端改为被控端，保留证书，不再能访问其他设备，当前连接将断开。若接入地址不同需重新导出。`,
@@ -1313,11 +1469,13 @@
       e.preventDefault();
       if (action.Op === "profile") {
         const req = action, platforms = new FormData(e.target).getAll("platform");
-        if (!platforms.length || $("save").disabled) return;
+        const only = $("onlyConfig").checked;
+        if (only === Boolean(platforms.length) || $("save").disabled) return;
         $("save").disabled = $("platformList").disabled = $("pickAll").disabled = true;
         $("save").textContent="打包中…";
         try {
-          const res=await api("bundle",{ID:req.ID,Platforms:platforms});
+          const res = only ? await api("profile", { ID: req.ID })
+            : await api("bundle", { ID: req.ID, Platforms: platforms });
           const file=await res.blob();
           if(!dialog.open || action!==req) return;
           const a=document.createElement("a");
@@ -1361,6 +1519,8 @@
         }
         say(
           {
+            kick: "已断开连接，客户端可能自动重连",
+            resetidentity: "身份已重置，请重新导出并替换配置",
             config: "配置已保存，请重新导出",
             resetconfig: "已恢复跟随系统设置，请重新导出",
             update: "服务已修改并下发",

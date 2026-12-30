@@ -19,6 +19,7 @@ import (
 	"crypto/cipher"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -384,6 +385,18 @@ func (svr *Service) keepControllerWorking() {
 	), true, svr.ctx.Done())
 }
 
+// buildLoginMsg takes Metas from the dialer's common config. Never mutate
+// startup metadata shared by other sessions or reloads.
+func loginCommon(cfg *v1.ClientCommonConfig) *v1.ClientCommonConfig {
+	if !isManaged(cfg) {
+		return cfg
+	}
+	login := *cfg
+	login.Metadatas = maps.Clone(cfg.Metadatas)
+	login.Metadatas["perm_report"] = "1"
+	return &login
+}
+
 func (svr *Service) loopLoginUntilSuccess(maxInterval time.Duration, firstLoginExit bool) {
 	xl := xlog.FromContextSafe(svr.ctx)
 
@@ -391,7 +404,7 @@ func (svr *Service) loopLoginUntilSuccess(maxInterval time.Duration, firstLoginE
 		xl.Debugf("try to connect to server...")
 		dialer := &controlSessionDialer{
 			ctx:              svr.ctx,
-			common:           svr.common,
+			common:           loginCommon(svr.common),
 			auth:             svr.auth,
 			encBlock:         svr.encBlock,
 			clientSpec:       svr.clientSpec,

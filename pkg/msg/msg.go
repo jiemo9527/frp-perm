@@ -40,6 +40,7 @@ const (
 	TypeNatHoleSid         byte = '5'
 	TypeNatHoleReport      byte = '6'
 	TypeManagedConfig      byte = 'L'
+	TypeManagedReport      byte = 'R'
 )
 
 var msgTypeMap = map[byte]any{
@@ -62,6 +63,7 @@ var msgTypeMap = map[byte]any{
 	TypeNatHoleSid:         NatHoleSid{},
 	TypeNatHoleReport:      NatHoleReport{},
 	TypeManagedConfig:      ManagedConfig{},
+	TypeManagedReport:      ManagedReport{},
 }
 
 var TypeNameNatHoleResp = reflect.TypeFor[NatHoleResp]().Name()
