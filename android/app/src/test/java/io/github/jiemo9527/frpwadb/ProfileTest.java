@@ -19,6 +19,13 @@ public class ProfileTest {
   m=files();m.put("frpc.toml",TOML.replace("metadatas.managed = \"1\"\n",""));assertTrue(error(zip("",m)).contains("旧版"));}
  @Test public void rejectInjection()throws Exception{for(String bad:new String[]{"{{ .Envs.HOME }}","a\\nb",""}){Map<String,String> m=files();m.put("frpc.toml",TOML.replace("edge.example.org",bad));error(zip("",m));}
   Map<String,String> m=files();m.put("client.key","x".repeat(65537));error(zip("",m));}
+ @Test public void renewOnlyCertificate()throws Exception{
+  Profile old=Profile.read(zip("",files()));String cert=old.cert.replace("YQ==","Yg==");
+  Profile next=Profile.restore(old.renew(cert).raw);
+  assertEquals(cert,next.cert);assertNotEquals(old.cert,next.cert);assertEquals(old.key,next.key);
+  assertEquals(old.ca,next.ca);assertEquals(old.client("127.0.0.1"),next.client("127.0.0.1"));
+  assertThrows(IOException.class,()->old.renew(old.key));
+ }
  @Test public void publishedPorts(){assertNull(Profile.published("login to server success"));assertTrue(Profile.published("[I] managed publish: none").isEmpty());
   assertEquals(Collections.singletonMap("wadb",5001),Profile.published("x [I] [abc] managed publish: wadb=127.0.0.1:5001 wadb.udp=127.0.0.1:5001"));}
 }

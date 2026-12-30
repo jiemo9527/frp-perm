@@ -16,6 +16,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/cipher"
 	"fmt"
 	"net"
 	"strconv"
@@ -23,12 +24,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fatedier/golib/errors"
-
 	"github.com/fatedier/frp/client/event"
 	"github.com/fatedier/frp/client/health"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/msg"
+	"github.com/fatedier/frp/pkg/naming"
+	plugin "github.com/fatedier/frp/pkg/plugin/client"
 	"github.com/fatedier/frp/pkg/transport"
 	"github.com/fatedier/frp/pkg/util/xlog"
 	"github.com/fatedier/frp/pkg/vnet"
@@ -78,6 +79,7 @@ type Wrapper struct {
 	vnetController *vnet.Controller
 
 	health           uint32
+	pendingStarts    int
 	lastSendStartMsg time.Time
 	lastStartErr     time.Time
 	closeCh          chan struct{}
@@ -86,16 +88,19 @@ type Wrapper struct {
 
 	xl  *xlog.Logger
 	ctx context.Context
+
+	wireName string
 }
 
 func NewWrapper(
 	ctx context.Context,
 	cfg v1.ProxyConfigurer,
 	clientCfg *v1.ClientCommonConfig,
-	encryptionKey []byte,
+	encryptionBlock cipher.Block,
 	eventHandler event.Handler,
 	msgTransporter transport.MessageTransporter,
 	vnetController *vnet.Controller,
+	udpPacketCodec string,
 ) *Wrapper {
 	baseInfo := cfg.GetBaseConfig()
 	xl := xlog.FromContextSafe(ctx).Spawn().AppendPrefix(baseInfo.Name)
@@ -113,6 +118,7 @@ func NewWrapper(
 		vnetController: vnetController,
 		xl:             xl,
 		ctx:            xlog.NewContext(ctx, xl),
+		wireName:       naming.AddUserPrefix(clientCfg.User, baseInfo.Name),
 	}
 
 	if baseInfo.HealthCheck.Type != "" && baseInfo.LocalPort > 0 {
@@ -123,7 +129,7 @@ func NewWrapper(
 		xl.Tracef("enable health check monitor")
 	}
 
-	pw.pxy = NewProxy(pw.ctx, pw.Cfg, clientCfg, encryptionKey, pw.msgTransporter, pw.vnetController)
+	pw.pxy = newProxy(pw.ctx, pw.Cfg, clientCfg, nil, encryptionBlock, pw.msgTransporter, pw.vnetController, udpPacketCodec)
 	return pw
 }
 
@@ -134,6 +140,9 @@ func (pw *Wrapper) SetInWorkConnCallback(cb func(*v1.ProxyBaseConfig, net.Conn, 
 func (pw *Wrapper) SetRunningStatus(remoteAddr string, respErr string) error {
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
+	if pw.pendingStarts > 0 {
+		pw.pendingStarts--
+	}
 	if pw.Phase != ProxyPhaseWaitStart {
 		return fmt.Errorf("status not wait start, ignore start message")
 	}
@@ -170,7 +179,6 @@ func (pw *Wrapper) Stop() {
 	pw.mu.Lock()
 	defer pw.mu.Unlock()
 	close(pw.closeCh)
-	close(pw.healthNotifyCh)
 	pw.pxy.Close()
 	if pw.monitor != nil {
 		pw.monitor.Stop()
@@ -182,7 +190,7 @@ func (pw *Wrapper) Stop() {
 func (pw *Wrapper) close() {
 	_ = pw.handler(&event.CloseProxyPayload{
 		CloseProxyMsg: &msg.CloseProxy{
-			ProxyName: pw.Name,
+			ProxyName: pw.wireName,
 		},
 	})
 }
@@ -208,10 +216,13 @@ func (pw *Wrapper) checkWorker() {
 
 				var newProxyMsg msg.NewProxy
 				pw.Cfg.MarshalToMsg(&newProxyMsg)
+				newProxyMsg.ProxyName = pw.wireName
 				pw.lastSendStartMsg = now
-				_ = pw.handler(&event.StartProxyPayload{
+				if err := pw.handler(&event.StartProxyPayload{
 					NewProxyMsg: &newProxyMsg,
-				})
+				}); err == nil {
+					pw.pendingStarts++
+				}
 			}
 			pw.mu.Unlock()
 		} else {
@@ -234,40 +245,54 @@ func (pw *Wrapper) checkWorker() {
 }
 
 func (pw *Wrapper) statusNormalCallback() {
-	xl := pw.xl
 	atomic.StoreUint32(&pw.health, 0)
-	_ = errors.PanicToError(func() {
-		select {
-		case pw.healthNotifyCh <- struct{}{}:
-		default:
-		}
-	})
-	xl.Infof("health check success")
+	select {
+	case pw.healthNotifyCh <- struct{}{}:
+	default:
+	}
 }
 
 func (pw *Wrapper) statusFailedCallback() {
-	xl := pw.xl
 	atomic.StoreUint32(&pw.health, 1)
-	_ = errors.PanicToError(func() {
-		select {
-		case pw.healthNotifyCh <- struct{}{}:
-		default:
-		}
-	})
-	xl.Infof("health check failed")
+	select {
+	case pw.healthNotifyCh <- struct{}{}:
+	default:
+	}
 }
 
 func (pw *Wrapper) InWorkConn(workConn net.Conn, m *msg.StartWorkConn) {
 	xl := pw.xl
 	pw.mu.RLock()
 	pxy := pw.pxy
+	running := pw.Phase == ProxyPhaseRunning
 	pw.mu.RUnlock()
-	if pxy != nil && pw.Phase == ProxyPhaseRunning {
-		xl.Debugf("start a new work connection, localAddr: %s remoteAddr: %s", workConn.LocalAddr().String(), workConn.RemoteAddr().String())
+	if pxy != nil && running {
+		if xl.IsDebugEnabled() {
+			xl.Debugf("start a new work connection, localAddr: %s remoteAddr: %s", workConn.LocalAddr().String(), workConn.RemoteAddr().String())
+		}
 		go pxy.InWorkConn(workConn, m)
 	} else {
 		workConn.Close()
 	}
+}
+
+// reloadablePlugin owns its reload serialization and error snapshot. ReloadError
+// must not block on I/O. Reload must be safe during Close, and retain usable
+// resources on failure. Existing plugins need not implement this capability.
+type reloadablePlugin interface {
+	plugin.Plugin
+	Reload() error
+	ReloadError() error
+}
+
+// Caller holds pw.mu. Concrete reloadable plugins are pointer instances.
+func (pw *Wrapper) reloadablePluginLocked() reloadablePlugin {
+	owner, ok := pw.pxy.(interface{ getPlugin() plugin.Plugin })
+	if !ok {
+		return nil
+	}
+	p, _ := owner.getPlugin().(reloadablePlugin)
+	return p
 }
 
 func (pw *Wrapper) GetStatus() *WorkingStatus {
@@ -280,6 +305,16 @@ func (pw *Wrapper) GetStatus() *WorkingStatus {
 		Err:        pw.Err,
 		Cfg:        pw.Cfg,
 		RemoteAddr: pw.RemoteAddr,
+	}
+	if pw.Phase == ProxyPhaseRunning {
+		if p := pw.reloadablePluginLocked(); p != nil {
+			if err := p.ReloadError(); err != nil {
+				if ps.Err != "" {
+					ps.Err += "; "
+				}
+				ps.Err += fmt.Sprintf("reload plugin %s: %v", p.Name(), err)
+			}
+		}
 	}
 	return ps
 }

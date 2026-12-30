@@ -105,10 +105,7 @@ func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picke
 			}
 		}
 	}
-	now := time.Now()
-	filename := downloadName(label, id, now)
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+downloadName("", id, now)+`"; filename*=UTF-8''`+url.PathEscape(filename))
+	setDownloadHeader(w, id, label)
 	dst := zip.NewWriter(w)
 	for _, src := range [][]*zip.File{cfg.File, payload.File} {
 		for _, f := range src {
@@ -131,4 +128,10 @@ func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picke
 		panic(http.ErrAbortHandler)
 	}
 	return nil
+}
+func setDownloadHeader(w http.ResponseWriter, id, label string) {
+	now := time.Now()
+	filename := downloadName(label, id, now)
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+downloadName("", id, now)+`"; filename*=UTF-8''`+url.PathEscape(filename))
 }

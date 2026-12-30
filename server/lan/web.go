@@ -42,11 +42,14 @@ func (g *Gate) view(info runtimeInfo) []byte {
 	type service struct {
 		Name, Protocol, Tunnel string
 		Port, Bind             int
+		Status                 string
+		Channels               map[string]string
 	}
 	type device struct {
 		ID, Label                     string
 		LAN, Disabled, Online, Custom bool
 		Services                      []service
+		Info                          deviceInfo
 	}
 	devices := []device{}
 	live := map[string]bool{}
@@ -55,10 +58,11 @@ func (g *Gate) view(info runtimeInfo) []byte {
 	}
 	for _, id := range slices.Sorted(maps.Keys(g.st.Devices)) {
 		d := g.st.Devices[id]
-		v := device{id, d.Label, d.LAN, d.Disabled, live[id] && !d.Disabled, d.Custom != nil, []service{}}
+		v := device{id, d.Label, d.LAN, d.Disabled, live[id] && !d.Disabled, d.Custom != nil, []service{}, g.infoLocked(id, d, live[id] && !d.Disabled)}
 		for _, name := range slices.Sorted(maps.Keys(d.Services)) {
 			s := d.Services[name]
-			v.Services = append(v.Services, service{name, s.protocol(), s.tunnel(), s.Port, s.Bind})
+			status, channels := serviceInfo(v.Info, name, s, d.Disabled)
+			v.Services = append(v.Services, service{name, s.protocol(), s.tunnel(), s.Port, s.Bind, status, channels})
 		}
 		devices = append(devices, v)
 	}
@@ -72,6 +76,9 @@ func (g *Gate) profile(id, addr string, port int) ([]byte, error) {
 func (g *Gate) exportProfile(id, addr string, port int, bundle bool) ([]byte, string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.exportLocked(id, addr, port, bundle)
+}
+func (g *Gate) exportLocked(id, addr string, port int, bundle bool) ([]byte, string, error) {
 	d, ok := g.st.Devices[id]
 	if !ok || d.Disabled {
 		return nil, "", errors.New("未知或已停用的设备")
@@ -111,12 +118,12 @@ func (g *Gate) exportProfile(id, addr string, port int, bundle bool) ([]byte, st
 	return data.Bytes(), d.Label, nil
 }
 func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
-	auth := sessionStore{tokens: make(map[string]adminSession)}
+	auth := newSessionStore(g.dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
@@ -130,6 +137,16 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write(page)
 			return
+		}
+		if r.URL.Path == "/receive" || r.URL.Path == "/api/redeem" || r.URL.Path == "/api/pair" {
+			if r.TLS == nil {
+				http.Error(w, "扫码领取仅支持 HTTPS", 403)
+				return
+			}
+			if r.URL.Path != "/api/pair" {
+				g.receive(w, r, addr, port)
+				return
+			}
 		}
 		if !auth.authorize(w, r, key) {
 			return
@@ -155,6 +172,9 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 		}
 		e.runtime = runtimeInfo{host, addr, port}
 		switch r.URL.Path {
+		case "/api/pair":
+			g.sendQR(w, host, e.ID)
+			return
 		case "/api/config":
 			data, err := g.config(e.ID, e.runtime)
 			if err != nil {
@@ -187,7 +207,7 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "application/zip")
-			w.Header().Set("Content-Disposition", "attachment; filename="+e.ID+".zip")
+			setDownloadHeader(w, e.ID, label)
 			w.Write(data)
 		default:
 			http.NotFound(w, r)

@@ -32,8 +32,8 @@ public final class TunnelService extends Service {
  private void work(){
   File dir=new File(getCacheDir(),"session");String result="启动失败，请重新导入配置";
   try{
-   Profile p=Vault.load(this);if(p==null)return;
    for(int wait=2;!stopping;wait=Math.min(wait*2,60)){
+    Profile p=Vault.load(this);if(p==null)return;
     long began=System.currentTimeMillis();
     // Resolve again on every attempt, home addresses change.
     String ip=null;try{ip=InetAddress.getByName(p.host).getHostAddress();}catch(IOException e){status("无法解析接入地址，稍后重试…");}
@@ -41,7 +41,7 @@ public final class TunnelService extends Service {
      result="客户端无法启动，请检查系统兼容性";if(!dir.isDirectory()&&!dir.mkdir())return;
      write(dir,"ca.crt",p.ca);write(dir,"client.crt",p.cert);write(dir,"client.key",p.key);write(dir,"frpc.toml",p.client(ip));
      status("正在连接服务器…");
-     if(run(dir))return;
+     if(run(dir,p))return;
     }
     if(System.currentTimeMillis()-began>60000)wait=2;
     for(int i=0;i<wait*5&&!stopping;i++)Thread.sleep(200);
@@ -52,12 +52,21 @@ public final class TunnelService extends Service {
   }
  }
  // Returns true when retrying cannot help.
- private boolean run(File dir)throws IOException{
+ private boolean run(File dir,Profile session)throws IOException{
+  Files.deleteIfExists(new File(dir,"client.crt.saved").toPath());
   File bin=new File(getApplicationInfo().nativeLibraryDir,"libfrpc.so");
   synchronized(this){if(stopping)return true;ProcessBuilder pb=new ProcessBuilder(bin.getAbsolutePath(),"-c","frpc.toml").directory(dir).redirectErrorStream(true);pb.environment().put("FRP_WADB_PARENT","1");proc=pb.start();}
   int failures=0;
   try(BufferedReader reader=new BufferedReader(new InputStreamReader(proc.getInputStream(),StandardCharsets.UTF_8))){
    for(String l;!stopping&&(l=reader.readLine())!=null;){
+    if(l.equals("managed certificate: persist")){
+     try(InputStream in=new FileInputStream(new File(dir,"client.crt"))){
+      String cert=new String(Profile.limit(in,16384),StandardCharsets.UTF_8);
+      Vault.renew(this,session,cert);
+      write(dir,"client.crt.saved",cert);
+     }catch(Exception e){status("证书保存失败，稍后重试…");}
+     continue;
+    }
     Map<String,Integer> ports=Profile.published(l);
     if(ports!=null)status(describe(ports));
     else if(l.contains("login to server success"))failures=0;
@@ -78,7 +87,7 @@ public final class TunnelService extends Service {
   return bad.length()==0?"已连接 ·"+ok:"已连接，但手机没有监听"+bad+"。请打开无线调试或在面板改端口";
  }
  private static void write(File d,String name,String text)throws IOException{Files.write(new File(d,name).toPath(),text.getBytes(StandardCharsets.UTF_8));}
- static void cleanup(File d){for(String f:new String[]{"client.key","client.crt","ca.crt","frpc.toml"})new File(d,f).delete();d.delete();}
+ static void cleanup(File d){for(String f:new String[]{"client.key","client.crt","client.crt.saved","ca.crt","frpc.toml"})new File(d,f).delete();d.delete();}
  private synchronized void halt(){stopping=true;state="已停止";if(proc!=null&&proc.isAlive())proc.destroyForcibly();if(!active)stopSelf();}
  @Override public void onTimeout(int id,int type){halt();stopSelf();}
  @Override public void onTaskRemoved(Intent root){halt();stopSelf();}

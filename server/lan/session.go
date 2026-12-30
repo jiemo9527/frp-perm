@@ -1,23 +1,57 @@
 package lan
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Per-handler sessions, kept in memory. Never send a host-wide cookie to other apps on this router.
+// Persist only keyed token digests. Never send a host-wide cookie to other router apps.
+const sessionTTL = 72 * time.Hour
+
 type adminSession struct {
-	ip    string
-	until time.Time
+	IP    string
+	Until time.Time
 }
 type sessionStore struct {
 	mu     sync.Mutex
 	tokens map[string]adminSession
+	path   string
+}
+
+func sessionID(key, token string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("frp-perm/session/v1:" + token))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+func newSessionStore(dir string) *sessionStore {
+	s := &sessionStore{path: filepath.Join(dir, "admin-sessions.json"), tokens: make(map[string]adminSession)}
+	var records map[string]adminSession
+	if b, err := os.ReadFile(s.path); err == nil && json.Unmarshal(b, &records) == nil && len(records) <= 128 {
+		now := time.Now()
+		for k, v := range records {
+			if v.Until.After(now) && !v.Until.After(now.Add(sessionTTL)) {
+				s.tokens[k] = v
+			}
+		}
+	}
+	return s
+}
+func (s *sessionStore) save() error {
+	b, err := json.Marshal(s.tokens)
+	if err != nil {
+		return err
+	}
+	return atomicSave(s.path, b)
 }
 
 func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key string) bool {
@@ -29,12 +63,13 @@ func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, v := range s.tokens {
-		if !v.until.After(now) {
+		if !v.Until.After(now) {
 			delete(s.tokens, k)
 		}
 	}
-	v, found := s.tokens[token]
-	session := ok && found && err == nil && v.ip == ip
+	digest := sessionID(key, token)
+	v, found := s.tokens[digest]
+	session := ok && found && err == nil && v.IP == ip
 	login := r.URL.Path == "/api/login"
 	logout := r.URL.Path == "/api/logout"
 	if !full && (!session || login) {
@@ -49,7 +84,13 @@ func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key str
 		return false
 	}
 	if logout {
-		delete(s.tokens, token)
+		if found {
+			delete(s.tokens, digest)
+			if s.save() != nil {
+				http.Error(w, "会话撤销未持久化", 503)
+				return false
+			}
+		}
 		w.WriteHeader(204)
 		return false
 	}
@@ -58,8 +99,15 @@ func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key str
 		return false
 	}
 	id := randomSecret()
-	s.tokens[id] = adminSession{ip, now.Add(12 * time.Hour)}
+	hash := sessionID(key, id)
+	until := now.Add(sessionTTL)
+	s.tokens[hash] = adminSession{ip, until}
+	if s.save() != nil {
+		delete(s.tokens, hash)
+		http.Error(w, "无法保存会话，请检查数据目录", 503)
+		return false
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"Session": id})
+	json.NewEncoder(w).Encode(map[string]any{"Session": id, "Expires": until.UnixMilli()})
 	return false
 }

@@ -25,13 +25,25 @@ func issue(parent *tls.Certificate, id string, server bool) (string, string, err
 	if err != nil {
 		return "", "", err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	cert, err := signIdentity(parent, id, server, &k.PublicKey, k)
 	if err != nil {
 		return "", "", err
 	}
+	key, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return "", "", err
+	}
+	return cert, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})), nil
+}
+
+func signIdentity(parent *tls.Certificate, id string, server bool, pub any, self *ecdsa.PrivateKey) (string, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return "", err
+	}
 	t := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: id}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(1, 0, 0), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}
 	issuer := t
-	var signer any = k
+	var signer any = self
 	if parent == nil {
 		t.IsCA = true
 		t.MaxPathLenZero = true
@@ -40,7 +52,7 @@ func issue(parent *tls.Certificate, id string, server bool) (string, string, err
 	} else {
 		issuer, err = x509.ParseCertificate(parent.Certificate[0])
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
 		signer = parent.PrivateKey
 		if server {
@@ -53,16 +65,13 @@ func issue(parent *tls.Certificate, id string, server bool) (string, string, err
 			t.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, t, issuer, &k.PublicKey, signer)
+	der, err := x509.CreateCertificate(rand.Reader, t, issuer, pub, signer)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	key, err := x509.MarshalPKCS8PrivateKey(k)
-	if err != nil {
-		return "", "", err
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})), nil
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), nil
 }
+
 func Open(dir, cidr string) (*Gate, error) {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() || prefix != prefix.Masked() || prefix.Bits() < 16 {
@@ -101,6 +110,8 @@ func Open(dir, cidr string) (*Gate, error) {
 	if err != nil {
 		return nil, err
 	}
+	g.renewErrors = make(map[string]string)
+	g.initTrafficLocked()
 	return g, nil
 }
 func (g *Gate) ServerKeys(adminIP string) (string, string, string, error) {
@@ -137,7 +148,8 @@ func (g *Gate) Attach(c net.Conn) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	d, found := g.st.Devices[id]
-	if !found || d.Disabled || (d.LAN && !g.Local(c.RemoteAddr().String())) || d.Cert != string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})) {
+	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}))
+	if !found || d.Disabled || (d.LAN && !g.Local(c.RemoteAddr().String())) || (cert != d.Cert && cert != d.PendingCert) {
 		return ""
 	}
 	g.sessions[c] = id

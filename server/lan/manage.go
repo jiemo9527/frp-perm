@@ -24,14 +24,20 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
 func randomSecret() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToString(b) }
 
 type Gate struct {
-	ca       tls.Certificate
-	mu       sync.Mutex
-	st       State
-	dir      string
-	LAN      netip.Prefix
-	streams  map[*stream]Rule
-	sessions map[net.Conn]string
-	peers    map[string]*peer
+	tickets      map[string]ticket
+	ca           tls.Certificate
+	mu           sync.Mutex
+	st           State
+	dir          string
+	LAN          netip.Prefix
+	streams      map[*stream]Rule
+	sessions     map[net.Conn]string
+	peers        map[string]*peer
+	traffic      map[string]*trafficCounter
+	trafficSaved time.Time
+	renewErrors  map[string]string
+	history      map[string]*deviceInfo
+	owners       map[string]string
 }
 type Edit struct {
 	Text, Revision                                 string
@@ -147,7 +153,7 @@ func (g *Gate) Apply(e Edit) error {
 			return errors.New("规则不存在，请刷新")
 		}
 		next.Rules = slices.Delete(next.Rules, idx, idx+1)
-	case "config", "resetconfig", "device", "update", "publisher", "service", "drop", "disable", "enable", "remove", "rename":
+	case "kick", "resetidentity", "config", "resetconfig", "device", "update", "publisher", "service", "drop", "disable", "enable", "remove", "rename":
 		d, ok := next.Devices[e.ID]
 		if !ok {
 			return errors.New("找不到设备")
@@ -250,6 +256,22 @@ func (g *Gate) Apply(e Edit) error {
 				return errors.New("备注不合法")
 			}
 			d.Label = e.Label
+		case "kick":
+			reconnect = true
+		case "resetidentity":
+			cert, key, err := issue(&g.ca, e.ID, false)
+			if err != nil {
+				return err
+			}
+			d.Cert, d.Private, d.Token, d.PendingCert = cert, key, randomSecret(), ""
+			for n, s := range d.Services {
+				s.Key = randomSecret()
+				if s.UDPKey != "" {
+					s.UDPKey = randomSecret()
+				}
+				d.Services[n] = s
+			}
+			reconnect = true
 		case "disable":
 			d.Disabled = true
 		case "remove":
@@ -274,8 +296,21 @@ func (g *Gate) Apply(e Edit) error {
 		return err
 	}
 	g.st = next
+	disconnect := reconnect || e.Op == "disable" || e.Op == "remove"
+	if disconnect {
+		delete(g.tickets, e.ID)
+		reasons := map[string]string{"kick": "管理员断开", "disable": "设备停用", "resetidentity": "凭据已重置", "device": "设备角色变更", "publisher": "设备角色变更"}
+		g.dropLocked(e.ID, reasons[e.Op])
+	}
+	if e.Op == "resetidentity" || e.Op == "remove" {
+		delete(g.renewErrors, e.ID)
+	}
+	if e.Op == "remove" {
+		delete(g.history, e.ID)
+	}
 	for c, rule := range g.streams {
-		if !next.Allowed(rule.From, rule.Target) || rule.Target == replaced {
+		if !next.Allowed(rule.From, rule.Target) || rule.Target == replaced || (disconnect && (rule.From == e.ID || strings.HasPrefix(rule.Target, e.ID+"."))) {
+			g.closeTrafficLocked(c)
 			delete(g.streams, c)
 			// Wake both directions, including readers on half-closed multiplexed streams.
 			_ = c.Conn.SetDeadline(time.Now())
@@ -313,12 +348,16 @@ func atomicSave(path string, raw []byte) error {
 
 type stream struct {
 	net.Conn
-	gate *Gate
+	gate  *Gate
+	stats streamStats
 }
 
 func (c *stream) Close() error {
 	c.gate.mu.Lock()
-	delete(c.gate.streams, c)
+	if _, ok := c.gate.streams[c]; ok {
+		c.gate.closeTrafficLocked(c)
+		delete(c.gate.streams, c)
+	}
 	c.gate.mu.Unlock()
 	return c.Conn.Close()
 }
@@ -336,7 +375,8 @@ func (g *Gate) Track(c net.Conn, r Rule) net.Conn {
 	if g.streams == nil {
 		g.streams = make(map[*stream]Rule)
 	}
-	w := &stream{c, g}
+	w := &stream{Conn: c, gate: g}
+	g.openTrafficLocked(w, r)
 	g.streams[w] = r
 	return w
 }

@@ -16,13 +16,16 @@ package proxy
 
 import (
 	"context"
-	"io"
+	"crypto/cipher"
+	"fmt"
 	"net"
+	"net/netip"
 	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
+	libcrypto "github.com/fatedier/golib/crypto"
 	libio "github.com/fatedier/golib/io"
 	libnet "github.com/fatedier/golib/net"
 	"golang.org/x/time/rate"
@@ -60,22 +63,38 @@ func NewProxy(
 	encryptionKey []byte,
 	msgTransporter transport.MessageTransporter,
 	vnetController *vnet.Controller,
-) (pxy Proxy) {
+	udpPacketCodec string,
+) Proxy {
+	return newProxy(ctx, pxyConf, clientCfg, encryptionKey, nil, msgTransporter, vnetController, udpPacketCodec)
+}
+
+func newProxy(
+	ctx context.Context,
+	pxyConf v1.ProxyConfigurer,
+	clientCfg *v1.ClientCommonConfig,
+	encryptionKey []byte,
+	encryptionBlock cipher.Block,
+	msgTransporter transport.MessageTransporter,
+	vnetController *vnet.Controller,
+	udpPacketCodec string,
+) Proxy {
 	var limiter *rate.Limiter
 	limitBytes := pxyConf.GetBaseConfig().Transport.BandwidthLimit.Bytes()
 	if limitBytes > 0 && pxyConf.GetBaseConfig().Transport.BandwidthLimitMode == types.BandwidthLimitModeClient {
-		limiter = rate.NewLimiter(rate.Limit(float64(limitBytes)), int(limitBytes))
+		limiter = limit.NewBandwidthLimiter(limitBytes)
 	}
 
 	baseProxy := BaseProxy{
-		baseCfg:        pxyConf.GetBaseConfig(),
-		clientCfg:      clientCfg,
-		encryptionKey:  encryptionKey,
-		limiter:        limiter,
-		msgTransporter: msgTransporter,
-		vnetController: vnetController,
-		xl:             xlog.FromContextSafe(ctx),
-		ctx:            ctx,
+		baseCfg:         pxyConf.GetBaseConfig(),
+		clientCfg:       clientCfg,
+		encryptionKey:   encryptionKey,
+		encryptionBlock: encryptionBlock,
+		limiter:         limiter,
+		msgTransporter:  msgTransporter,
+		vnetController:  vnetController,
+		xl:              xlog.FromContextSafe(ctx),
+		ctx:             ctx,
+		udpPacketCodec:  udpPacketCodec,
 	}
 
 	factory := proxyFactoryRegistry[reflect.TypeOf(pxyConf)]
@@ -86,24 +105,41 @@ func NewProxy(
 }
 
 type BaseProxy struct {
-	baseCfg        *v1.ProxyBaseConfig
-	clientCfg      *v1.ClientCommonConfig
-	encryptionKey  []byte
-	msgTransporter transport.MessageTransporter
-	vnetController *vnet.Controller
-	limiter        *rate.Limiter
+	baseCfg         *v1.ProxyBaseConfig
+	clientCfg       *v1.ClientCommonConfig
+	encryptionKey   []byte
+	encryptionBlock cipher.Block
+	msgTransporter  transport.MessageTransporter
+	vnetController  *vnet.Controller
+	limiter         *rate.Limiter
 	// proxyPlugin is used to handle connections instead of dialing to local service.
 	// It's only validate for TCP protocol now.
 	proxyPlugin        plugin.Plugin
 	inWorkConnCallback func(*v1.ProxyBaseConfig, net.Conn, *msg.StartWorkConn) /* continue */ bool
 
-	mu  sync.RWMutex
-	xl  *xlog.Logger
-	ctx context.Context
+	mu             sync.RWMutex
+	xl             *xlog.Logger
+	ctx            context.Context
+	udpPacketCodec string
+}
+
+// Direct callers can provide just a key. The service already supplies a shared block.
+func (pxy *BaseProxy) initEncryption() error {
+	if pxy.baseCfg.Transport.UseEncryption && pxy.encryptionBlock == nil {
+		block, err := libcrypto.NewBlock(pxy.encryptionKey)
+		if err != nil {
+			return fmt.Errorf("derive proxy encryption block: %w", err)
+		}
+		pxy.encryptionBlock = block
+	}
+	return nil
 }
 
 func (pxy *BaseProxy) Run() error {
-	if pxy.baseCfg.Plugin.Type != "" {
+	if err := pxy.initEncryption(); err != nil {
+		return err
+	}
+	if pxy.baseCfg.Plugin.Type != "" && pxy.proxyPlugin == nil {
 		p, err := plugin.Create(pxy.baseCfg.Plugin.Type, plugin.PluginContext{
 			Name:           pxy.baseCfg.Name,
 			VnetController: pxy.vnetController,
@@ -116,10 +152,30 @@ func (pxy *BaseProxy) Run() error {
 	return nil
 }
 
+// getPlugin is accessed while the owning Wrapper holds its lifecycle lock.
+func (pxy *BaseProxy) getPlugin() plugin.Plugin { return pxy.proxyPlugin }
+
 func (pxy *BaseProxy) Close() {
 	if pxy.proxyPlugin != nil {
 		pxy.proxyPlugin.Close()
 	}
+}
+
+// The client limits bytes on the wire, below encryption and compression.
+func (pxy *BaseProxy) wrapWorkConn(conn net.Conn, block cipher.Block) (net.Conn, error) {
+	wrapped := limit.NewConn(conn, pxy.limiter)
+	if pxy.baseCfg.Transport.UseEncryption {
+		encrypted, err := netpkg.WithEncryptionBlockConn(wrapped, block)
+		if err != nil {
+			_ = wrapped.Close()
+			return nil, fmt.Errorf("create encryption stream error: %w", err)
+		}
+		wrapped = encrypted
+	}
+	if pxy.baseCfg.Transport.UseCompression {
+		wrapped = netpkg.WithCompressionConn(wrapped)
+	}
+	return wrapped, nil
 }
 
 func (pxy *BaseProxy) SetInWorkConnCallback(cb func(*v1.ProxyBaseConfig, net.Conn, *msg.StartWorkConn) bool) {
@@ -132,84 +188,97 @@ func (pxy *BaseProxy) InWorkConn(conn net.Conn, m *msg.StartWorkConn) {
 			return
 		}
 	}
-	pxy.HandleTCPWorkConnection(conn, m, pxy.encryptionKey)
+	pxy.HandleTCPWorkConnection(conn, m, pxy.encryptionBlock)
+}
+
+func resolveWorkConnTCPAddr(host string, port uint16, needAddr bool) (*net.TCPAddr, error) {
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Zone() == "" {
+		if !needAddr {
+			return nil, nil
+		}
+		// Match ResolveTCPAddr's 16-byte IP representation even for plain IPv4.
+		ip := addr.As16()
+		return &net.TCPAddr{IP: ip[:], Port: int(port)}, nil
+	}
+	return net.ResolveTCPAddr("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 }
 
 // Common handler for tcp work connections.
-func (pxy *BaseProxy) HandleTCPWorkConnection(workConn net.Conn, m *msg.StartWorkConn, encKey []byte) {
+func (pxy *BaseProxy) HandleTCPWorkConnection(workConn net.Conn, m *msg.StartWorkConn, block cipher.Block) {
 	xl := pxy.xl
 	baseCfg := pxy.baseCfg
-	var (
-		remote io.ReadWriteCloser
-		err    error
-	)
-	remote = workConn
-	if pxy.limiter != nil {
-		remote = libio.WrapReadWriteCloser(limit.NewReader(workConn, pxy.limiter), limit.NewWriter(workConn, pxy.limiter), func() error {
-			return workConn.Close()
-		})
-	}
 
 	xl.Tracef("handle tcp work connection, useEncryption: %t, useCompression: %t",
 		baseCfg.Transport.UseEncryption, baseCfg.Transport.UseCompression)
-	if baseCfg.Transport.UseEncryption {
-		remote, err = libio.WithEncryption(remote, encKey)
+
+	var srcAddr, dstAddr *net.TCPAddr
+	if m.SrcAddr != "" && m.SrcPort != 0 {
+		if m.DstAddr == "" {
+			m.DstAddr = "127.0.0.1"
+		}
+		needAddr := pxy.proxyPlugin != nil || baseCfg.Transport.ProxyProtocolVersion != ""
+		var err error
+		srcAddr, err = resolveWorkConnTCPAddr(m.SrcAddr, m.SrcPort, needAddr)
 		if err != nil {
-			workConn.Close()
-			xl.Errorf("create encryption stream error: %v", err)
+			xl.Warnf("resolve source address [%s] error: %v", m.SrcAddr, err)
+			_ = workConn.Close()
+			return
+		}
+		dstAddr, err = resolveWorkConnTCPAddr(m.DstAddr, m.DstPort, needAddr)
+		if err != nil {
+			xl.Warnf("resolve destination address [%s] error: %v", m.DstAddr, err)
+			_ = workConn.Close()
 			return
 		}
 	}
-	var compressionResourceRecycleFn func()
-	if baseCfg.Transport.UseCompression {
-		remote, compressionResourceRecycleFn = libio.WithCompressionFromPool(remote)
+
+	remote, err := pxy.wrapWorkConn(workConn, block)
+	if err != nil {
+		xl.Errorf("wrap work connection: %v", err)
+		return
 	}
 
 	// check if we need to send proxy protocol info
 	var connInfo plugin.ConnectionInfo
 	if m.SrcAddr != "" && m.SrcPort != 0 {
-		if m.DstAddr == "" {
-			m.DstAddr = "127.0.0.1"
-		}
-		srcAddr, _ := net.ResolveTCPAddr("tcp", net.JoinHostPort(m.SrcAddr, strconv.Itoa(int(m.SrcPort))))
-		dstAddr, _ := net.ResolveTCPAddr("tcp", net.JoinHostPort(m.DstAddr, strconv.Itoa(int(m.DstPort))))
 		connInfo.SrcAddr = srcAddr
 		connInfo.DstAddr = dstAddr
 	}
 
 	if baseCfg.Transport.ProxyProtocolVersion != "" && m.SrcAddr != "" && m.SrcPort != 0 {
-		// Use the common proxy protocol builder function
 		header := netpkg.BuildProxyProtocolHeaderStruct(connInfo.SrcAddr, connInfo.DstAddr, baseCfg.Transport.ProxyProtocolVersion)
 		connInfo.ProxyProtocolHeader = header
 	}
-	connInfo.Conn = remote
-	connInfo.UnderlyingConn = workConn
 
 	if pxy.proxyPlugin != nil {
-		// if plugin is set, let plugin handle connection first
+		// The plugin owns the connection and may retain it after Handle returns.
+		connInfo.Conn = remote
 		xl.Debugf("handle by plugin: %s", pxy.proxyPlugin.Name())
 		pxy.proxyPlugin.Handle(pxy.ctx, &connInfo)
 		xl.Debugf("handle by plugin finished")
 		return
 	}
 
+	defer remote.Close()
+
 	localConn, err := libnet.Dial(
 		net.JoinHostPort(baseCfg.LocalIP, strconv.Itoa(baseCfg.LocalPort)),
 		libnet.WithTimeout(10*time.Second),
 	)
 	if err != nil {
-		workConn.Close()
-		xl.Errorf("connect to local service [%s:%d] error: %v", baseCfg.LocalIP, baseCfg.LocalPort, err)
+		xl.Warnf("connect to local service [%s:%d] error: %v", baseCfg.LocalIP, baseCfg.LocalPort, err)
 		return
 	}
 
-	xl.Debugf("join connections, localConn(l[%s] r[%s]) workConn(l[%s] r[%s])", localConn.LocalAddr().String(),
-		localConn.RemoteAddr().String(), workConn.LocalAddr().String(), workConn.RemoteAddr().String())
+	if xl.IsDebugEnabled() {
+		xl.Debugf("join connections, localConn(l[%s] r[%s]) workConn(l[%s] r[%s])", localConn.LocalAddr().String(),
+			localConn.RemoteAddr().String(), workConn.LocalAddr().String(), workConn.RemoteAddr().String())
+	}
 
 	if connInfo.ProxyProtocolHeader != nil {
 		if _, err := connInfo.ProxyProtocolHeader.WriteTo(localConn); err != nil {
-			workConn.Close()
-			xl.Errorf("write proxy protocol header to local conn error: %v", err)
+			localConn.Close()
+			xl.Warnf("write proxy protocol header to local conn error: %v", err)
 			return
 		}
 	}
@@ -218,8 +287,5 @@ func (pxy *BaseProxy) HandleTCPWorkConnection(workConn net.Conn, m *msg.StartWor
 	xl.Debugf("join connections closed")
 	if len(errs) > 0 {
 		xl.Tracef("join connections errors: %v", errs)
-	}
-	if compressionResourceRecycleFn != nil {
-		compressionResourceRecycleFn()
 	}
 }

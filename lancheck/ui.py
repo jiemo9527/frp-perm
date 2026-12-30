@@ -3,20 +3,78 @@ import subprocess,sys,tempfile,time,socket,urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+def check_device_ui(browser):
+    # Exercise live-only states without connecting real devices or kicking a client.
+    page = browser.new_page(viewport={'width': 360, 'height': 740})
+    page.set_default_timeout(3500)
+    errors, edits = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    html = Path(__file__).resolve().parents[1]/'server'/'lan'/'index.html'
+    page.route('http://ui.test/', lambda r: r.fulfill(path=html, content_type='text/html; charset=utf-8'))
+    marker = '<img src=x onerror=alert(1)>'
+    device = dict(ID='pc', Label='书房', Online=True, LAN=False, Disabled=False,
+        Services=[dict(Name='desk', Protocol='tcp+udp', Tunnel='stcp+sudp', Port=3389, Bind=21555,
+                       Status='unreachable', Channels={'desk':'unreachable','desk.udp':'registered'})],
+        Info=dict(IP='192.0.2.5', OS='linux', Arch='amd64', Version='1.2.3', Since=1700000000,
+                  Heartbeat=1700000001, DuplicateAt=1700000002, DuplicateIP='192.0.2.9',
+                  Sync='failed', Revision='a'*64, Ack='b'*64, Error=marker, RenewError='续期超时',
+                  Visits={'nas.media':'bind_failed'}, Active=1, UpRate=1024, DownRate=2097152,
+                  TodayUp=3072, TotalDown=4096, Connections=[dict(From='phone', Target='pc.desk',
+                  Since=1700000001, Up=5120, Down=6144)]))
+    snapshot = dict(Devices=[device], Rules=[], Runtime=dict(DefaultHost='localhost',DefaultPort=6000), LAN='local', Streams=1)
+    page.route('**/api/state', lambda r: r.fulfill(json=snapshot))
+    def record(route):
+        edits.append(route.request.post_data_json)
+        route.fulfill(json={})
+    page.route('**/api/edit', record)
+    page.goto('http://ui.test/')
+    page.evaluate('load()')
+    details = page.locator('#devices details')
+    assert details.count() == 1, 'missing device details'
+    details.locator('summary').click()
+    text = details.inner_text()
+    for token in ('192.0.2.5','linux','amd64','1.2.3','2023','192.0.2.9','同步失败',marker,
+                  '续期超时','nas.media','绑定失败','1 KiB/s','2 MiB/s','3 KiB','4 KiB',
+                  'phone','pc.desk','5 KiB','6 KiB'):
+        assert token in text, token
+    assert not page.locator('#devices img').count()
+    device['Info']['UpRate'] = 7168
+    page.get_by_text('刷新状态', exact=True).click()
+    details.get_by_text('7 KiB/s', exact=False).first.wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    kick = details.locator('[data-op=kick]')
+    kick.click()
+    assert '自动重连' in page.locator('dialog').inner_text() and not edits
+    page.keyboard.press('Escape')
+    kick.click(); page.locator('#save').click(); page.locator('dialog').wait_for(state='hidden')
+    assert edits == [{'Op':'kick','ID':'pc'}]
+    page.locator('#tab-1').click()
+    text = page.locator('#services').inner_text()
+    assert '不可达' in text and '已注册' in text and '未验证' in text
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth') and not errors, errors
+    page.close()
+    print('Device details, refresh, escaping, kick and dual-channel statuses OK')
+
 def free():
     with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
 with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
     port=free();url=f'http://127.0.0.1:{port}';data=Path(d)
     p=subprocess.Popen([sys.argv[1],'-admin',f'127.0.0.1:{port}','-port',str(free()),'-data',d],cwd=d,stdout=subprocess.DEVNULL)
     try:
-        b=pw.chromium.launch(channel='msedge');page=b.new_page(viewport={'width':1040,'height':860});page.set_default_timeout(3500)
+        b=pw.chromium.launch(channel='msedge');page=b.new_context(viewport={'width':1040,'height':860}).new_page();page.set_default_timeout(3500)
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.goto(url)
         def click(name):page.get_by_role('button',name=name,exact=True).first.click()
         def fill(name,val):page.locator('dialog [name='+name+']').fill(val)
         def check():assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-        page.locator('#file').set_input_files(data/'admin.key')
+        assert not page.locator('#login input[type=file],#pick').count(), 'file picker still present'
+        secret=page.locator('#secret');assert secret.is_visible() and secret.get_attribute('type')=='password'
+        secret.fill('example');click('显示');assert secret.get_attribute('type')=='text';click('隐藏');assert secret.get_attribute('type')=='password'
+        secret.fill('  '+(data/'admin.key').read_text().strip()+'  ');secret.press('Enter')
         page.locator('#app').wait_for();page.reload();page.locator('#app').wait_for()
         assert (data/'admin.key').read_text().strip() not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
+        assert page.evaluate("Math.abs(JSON.parse(localStorage.getItem('frp.lan.session')).Expires-Date.now()-72*3600000)<60000")
+        other=page.context.new_page();other.goto(url);other.locator('#app').wait_for();other.close()
+        print('72h session, refresh and new tab OK')
         tabs=['设备','服务','访问规则','系统设置']
         def tab(i):
             x=page.get_by_role('tab',name=tabs[i],exact=True);x.click();assert x.get_attribute('aria-selected')=='true';check()
@@ -62,6 +120,35 @@ with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
             assert not any(n.startswith(('macOS/','Linux/','iOS/')) for n in z.namelist())
             cfg=tomllib.loads(z.read('frpc.toml').decode())
         print('modal, cancel, multi-select, filename OK')
+        check_device_ui(b)
+        def profile_only():
+            action('desktop','profile').click()
+            only = page.get_by_label('仅配置', exact=True)
+            boxes = page.locator('[name=platform]:checked')
+            click('全选'); assert boxes.count() == 4
+            only.check(); assert not boxes.count()
+            page.get_by_label('Linux', exact=True).check(); assert not only.is_checked()
+            only.check(); assert not boxes.count()
+            with page.expect_request('**/api/profile') as req, page.expect_download() as dl:
+                click('下载 ZIP')
+            assert req.value.method == 'POST' and req.value.post_data_json == {'ID':pc}
+            assert re.fullmatch(r'desktop_[0-9]{8}_[0-9]{6}\.zip', dl.value.suggested_filename)
+            with zipfile.ZipFile(dl.value.path()) as z:
+                assert sorted(z.namelist()) == ['ca.crt','client.crt','client.key','frpc.toml'] and z.testzip() is None
+                return z.read('client.crt')
+        old_cert = profile_only()
+        row('desktop').locator('summary').click()
+        assert not action('desktop','kick').count()
+        action('desktop','resetidentity').click()
+        assert '重新导出' in page.locator('dialog').inner_text()
+        click('取消'); assert profile_only() == old_cert
+        action('desktop','resetidentity').click()
+        with page.expect_request('**/api/edit') as reset: click('确认重置身份')
+        assert reset.value.post_data_json == {'Op':'resetidentity','ID':pc}
+        page.locator('dialog').wait_for(state='hidden')
+        assert profile_only() != old_cert
+        row('desktop').locator('summary').click()
+        print('Config-only ZIP, mutual exclusion, identity reset and cancellation OK')
         assert cfg['serverAddr']=='edge.example.org' and cfg['serverPort']==10443
         assert cfg['metadatas']=={'managed':'1'} and 'proxies' not in cfg and 'visitors' not in cfg;print('Export holds identity only OK')
         action('desktop','config').click();editor=page.locator('#toml');editor.wait_for();text=editor.input_value();assert 'edge.example.org' in text and '[[' not in page.locator('#managed').input_value()

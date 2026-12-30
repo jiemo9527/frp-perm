@@ -20,12 +20,12 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"time"
 
 	libio "github.com/fatedier/golib/io"
 
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/transport"
-	netpkg "github.com/fatedier/frp/pkg/util/net"
 	"github.com/fatedier/frp/pkg/util/xlog"
 )
 
@@ -37,13 +37,15 @@ type TLS2RawPlugin struct {
 	opts *v1.TLS2RawPluginOptions
 
 	tlsConfig *tls.Config
+	dialer    net.Dialer
 }
 
 func NewTLS2RawPlugin(_ PluginContext, options v1.ClientPluginOptions) (Plugin, error) {
 	opts := options.(*v1.TLS2RawPluginOptions)
 
 	p := &TLS2RawPlugin{
-		opts: opts,
+		opts:   opts,
+		dialer: net.Dialer{Timeout: 30 * time.Second},
 	}
 
 	tlsConfig, err := transport.NewServerTLSConfig(p.opts.CrtPath, p.opts.KeyPath, "")
@@ -57,17 +59,30 @@ func NewTLS2RawPlugin(_ PluginContext, options v1.ClientPluginOptions) (Plugin, 
 func (p *TLS2RawPlugin) Handle(ctx context.Context, connInfo *ConnectionInfo) {
 	xl := xlog.FromContextSafe(ctx)
 
-	wrapConn := netpkg.WrapReadWriteCloserToConn(connInfo.Conn, connInfo.UnderlyingConn)
-	tlsConn := tls.Server(wrapConn, p.tlsConfig)
+	tlsConn := tls.Server(connInfo.Conn, p.tlsConfig)
 
-	if err := tlsConn.Handshake(); err != nil {
+	handshakeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := tlsConn.HandshakeContext(handshakeCtx)
+	cancel()
+	if err != nil {
 		xl.Warnf("tls handshake error: %v", err)
+		tlsConn.Close()
 		return
 	}
-	rawConn, err := net.Dial("tcp", p.opts.LocalAddr)
+	rawConn, err := p.dialer.DialContext(ctx, "tcp", p.opts.LocalAddr)
 	if err != nil {
 		xl.Warnf("dial to local addr error: %v", err)
+		tlsConn.Close()
 		return
+	}
+
+	if connInfo.ProxyProtocolHeader != nil {
+		if _, err := connInfo.ProxyProtocolHeader.WriteTo(rawConn); err != nil {
+			xl.Warnf("tls2raw write proxy protocol header to local conn error: %v", err)
+			rawConn.Close()
+			tlsConn.Close()
+			return
+		}
 	}
 
 	libio.Join(tlsConn, rawConn)

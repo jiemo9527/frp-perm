@@ -1,57 +1,162 @@
 package lan
 
 import (
+	"github.com/fatedier/frp/pkg/msg"
 	"maps"
 	"reflect"
 	"slices"
-
-	"github.com/fatedier/frp/pkg/msg"
+	"time"
 )
 
-// peer is one logged-in client.
 type peer struct {
-	id   string
-	wake chan struct{}
+	id, run        string
+	wake           chan struct{}
+	done           chan struct{}
+	reports        bool
+	want           *msg.ManagedConfig
+	sent, reported time.Time
+	attempts       int
 }
 
-// Online tracks a control connection. An empty id removes it.
-func (g *Gate) Online(run, id string, push func(*msg.ManagedConfig) error) {
+// StartReserved binds the dispatcher only when the authenticated lease is still current.
+func (g *Gate) StartReserved(run, id string, reports bool, push func(*msg.ManagedConfig) error) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.owners[id] != run || run == "" || push == nil || g.peers[run] != nil {
+		return false
+	}
 	if g.peers == nil {
 		g.peers = make(map[string]*peer)
 	}
-	if old := g.peers[run]; old != nil {
-		close(old.wake)
-		delete(g.peers, run)
-	}
-	if id == "" {
-		return
-	}
-	p := &peer{id: id, wake: make(chan struct{}, 1)}
+	p := &peer{id: id, run: run, reports: reports, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	g.peers[run] = p
+	h := g.historyLocked(id)
+	h.Since = time.Now().Unix()
+	h.LastSeen = h.Since
+	h.Heartbeat = h.Since
+	h.Sync = "pending"
+	h.Ack = ""
+	h.Error = ""
+	h.Revision = ""
+	h.Visits = nil
+	h.services = nil
+	if !reports {
+		h.Sync = "unsupported"
+	}
 	p.wake <- struct{}{}
 	go g.feed(p, push)
+	return true
 }
-
-// feed always sends the latest state, so a slow client neither blocks edits nor sees stale lists.
-func (g *Gate) feed(p *peer, push func(*msg.ManagedConfig) error) {
-	var last *msg.ManagedConfig
-	for range p.wake {
-		g.mu.Lock()
-		cfg := g.st.delivery(p.id)
-		g.mu.Unlock()
-		if last != nil && reflect.DeepEqual(last, cfg) {
-			continue
-		}
-		if push(cfg) != nil {
+func (g *Gate) Offline(run, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id, owner := range g.owners {
+		if owner == run {
+			g.dropLocked(id, reason)
 			return
 		}
-		last = cfg
+	}
+}
+func (g *Gate) dropLocked(id, reason string) {
+	run, ok := g.owners[id]
+	if !ok {
+		return
+	}
+	delete(g.owners, id)
+	if p := g.peers[run]; p != nil {
+		close(p.done)
+		delete(g.peers, run)
+	}
+	h := g.historyLocked(id)
+	h.Disconnected = time.Now().Unix()
+	h.Reason = reason
+	h.Sync = "offline"
+	h.services = nil
+	h.Visits = nil
+}
+func (g *Gate) feed(p *peer, push func(*msg.ManagedConfig) error) {
+	timer := time.NewTicker(10 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-p.done:
+			return
+		case <-p.wake:
+		case <-timer.C:
+		}
+		g.mu.Lock()
+		if g.peers[p.run] != p {
+			g.mu.Unlock()
+			return
+		}
+		cfg := g.nextLocked(p, time.Now())
+		g.mu.Unlock()
+		if cfg == nil {
+			continue
+		}
+		err := push(cfg)
+		if err != nil {
+			g.mu.Lock()
+			if g.peers[p.run] == p {
+				h := g.historyLocked(p.id)
+				h.Sync = "failed"
+				h.Error = "下发失败，等待重试"
+				p.sent = time.Time{}
+			}
+			g.mu.Unlock()
+		}
 	}
 }
 
-// notify must be called with the lock held.
+// A revision belongs to one immutable snapshot of one authenticated session.
+func (g *Gate) nextLocked(p *peer, now time.Time) *msg.ManagedConfig {
+	h := g.historyLocked(p.id)
+	next := g.st.delivery(p.id)
+	if p.reports {
+		g.offerRenewalLocked(p.id, next)
+	}
+	if p.want != nil {
+		next.Revision = p.want.Revision
+	}
+	if !reflect.DeepEqual(next, p.want) {
+		next.Revision = randomSecret()[:24]
+		p.want = next
+		p.attempts = 0
+		p.reported = time.Time{}
+		h.Revision = next.Revision
+		h.Error = ""
+		h.services = nil
+		h.Visits = nil
+		if p.reports {
+			h.Sync = "pending"
+		} else {
+			h.Sync = "unsupported"
+		}
+	} else if !p.sent.IsZero() {
+		if !p.reports {
+			return nil
+		}
+		if !p.reported.IsZero() && now.Sub(p.reported) > 35*time.Second {
+			h.Sync = "failed"
+			h.Error = "状态回报超时"
+			h.services = nil
+			h.Visits = nil
+		}
+		if h.Sync == "synced" || now.Sub(p.sent) < 10*time.Second {
+			return nil
+		}
+		if p.attempts >= 3 && h.Sync == "pending" {
+			h.Sync = "failed"
+			h.Error = "等待客户端确认超时"
+		}
+		if p.attempts >= 4 && now.Sub(p.sent) < 30*time.Second {
+			return nil
+		}
+	}
+	p.attempts++
+	p.sent = now
+	return p.want
+}
 func (g *Gate) notify() {
 	for _, p := range g.peers {
 		select {

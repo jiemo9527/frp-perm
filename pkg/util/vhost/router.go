@@ -33,8 +33,15 @@ func NewRouters() *Routers {
 	}
 }
 
+// normalizeDomain canonicalises a domain for route registration and lookup.
+// A single trailing dot denotes the DNS root and does not identify a
+// different host, so "example.com." and "example.com" must match.
+func normalizeDomain(domain string) string {
+	return strings.TrimSuffix(strings.ToLower(domain), ".")
+}
+
 func (r *Routers) Add(domain, location, httpUser string, payload any) error {
-	domain = strings.ToLower(domain)
+	domain = normalizeDomain(domain)
 
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
@@ -70,7 +77,7 @@ func (r *Routers) Add(domain, location, httpUser string, payload any) error {
 }
 
 func (r *Routers) Del(domain, location, httpUser string) {
-	domain = strings.ToLower(domain)
+	domain = normalizeDomain(domain)
 
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
@@ -84,21 +91,30 @@ func (r *Routers) Del(domain, location, httpUser string) {
 	if !found {
 		return
 	}
-	newVrs := make([]*Router, 0)
-	for _, vr := range vrs {
-		if vr.location != location {
-			newVrs = append(newVrs, vr)
-		}
+	vrs = slices.DeleteFunc(vrs, func(vr *Router) bool { return vr.location == location })
+	if len(vrs) > 0 {
+		routersByHTTPUser[httpUser] = vrs
+		return
 	}
-	routersByHTTPUser[httpUser] = newVrs
+	delete(routersByHTTPUser, httpUser)
+	if len(routersByHTTPUser) == 0 {
+		delete(r.indexByDomain, domain)
+	}
 }
 
+// Get returns the best location match for an exact host and exact HTTP user.
+// It does not apply all-users, wildcard-domain, or catch-all-domain fallback.
 func (r *Routers) Get(host, path, httpUser string) (vr *Router, exist bool) {
-	host = strings.ToLower(host)
+	host = normalizeDomain(host)
 
 	r.mutex.RLock()
 	defer r.mutex.RUnlock()
 
+	return r.getLocked(host, path, httpUser)
+}
+
+// getLocked performs an exact-host lookup; host must already be lower-cased.
+func (r *Routers) getLocked(host, path, httpUser string) (vr *Router, exist bool) {
 	routersByHTTPUser, found := r.indexByDomain[host]
 	if !found {
 		return
@@ -115,6 +131,47 @@ func (r *Routers) Get(host, path, httpUser string) (vr *Router, exist bool) {
 		}
 	}
 	return
+}
+
+func (r *Routers) getByRoute(host, path, httpUser string) (*Router, bool) {
+	host = normalizeDomain(host)
+
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+
+	// First we check the full hostname; if it doesn't exist, then check wildcard domains.
+	// For example, test.example.com checks *.example.com before falling back to "*".
+	vr, ok := r.getExactOrAllUsersLocked(host, path, httpUser)
+	if ok {
+		return vr, true
+	}
+
+	// Drop one label at a time, keeping at least two labels after the wildcard
+	// so example.com does not match *.com.
+	_, suffix, _ := strings.Cut(host, ".")
+	for strings.Contains(suffix, ".") {
+		vr, ok = r.getExactOrAllUsersLocked("*."+suffix, path, httpUser)
+		if ok {
+			return vr, true
+		}
+		_, suffix, _ = strings.Cut(suffix, ".")
+	}
+
+	// Finally, try to check if there is one proxy whose domain is "*", which means match all domains.
+	return r.getExactOrAllUsersLocked("*", path, httpUser)
+}
+
+func (r *Routers) getExactOrAllUsersLocked(host, path, httpUser string) (*Router, bool) {
+	vr, ok := r.getLocked(host, path, httpUser)
+	if ok {
+		return vr, true
+	}
+	// Try to check if there is one proxy that doesn't specify routeByHTTPUser, it means match all.
+	vr, ok = r.getLocked(host, path, "")
+	if ok {
+		return vr, true
+	}
+	return nil, false
 }
 
 func (r *Routers) exist(host, path, httpUser string) (route *Router, exist bool) {

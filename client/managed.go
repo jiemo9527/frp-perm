@@ -14,7 +14,12 @@ func isManaged(c *v1.ClientCommonConfig) bool { return c.Metadatas[msg.MetaManag
 // managedConfigs only builds private tunnels on loopback. The server picks ports, never addresses.
 func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.ProxyConfigurer, []v1.VisitorConfigurer, error) {
 	proxies := make([]v1.ProxyConfigurer, 0, len(m.Publish))
+	seen := make(map[string]bool)
 	for _, p := range m.Publish {
+		if p.Name == "" || seen[p.Name] {
+			return nil, nil, fmt.Errorf("empty or duplicate service name")
+		}
+		seen[p.Name] = true
 		var c v1.ProxyConfigurer
 		switch p.Type {
 		case "stcp":
@@ -26,8 +31,8 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		}
 		b := c.GetBaseConfig()
 		b.Name, b.Type, b.LocalIP, b.LocalPort = p.Name, p.Type, "127.0.0.1", p.Port
-		c.Complete(common.User)
-		if p.Secret == "" || p.Port < 1 {
+		c.Complete()
+		if p.Secret == "" || p.Port < 1 || p.Port > 65535 {
 			return nil, nil, fmt.Errorf("incomplete tunnel %q", p.Name)
 		}
 		if err := validation.ValidateProxyConfigurerForClient(c); err != nil {
@@ -36,7 +41,13 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		proxies = append(proxies, c)
 	}
 	visitors := make([]v1.VisitorConfigurer, 0, len(m.Visit))
+	clear(seen)
 	for _, p := range m.Visit {
+		key := p.Owner + "." + p.Name
+		if p.Name == "" || seen[key] {
+			return nil, nil, fmt.Errorf("empty or duplicate visitor name")
+		}
+		seen[key] = true
 		var c v1.VisitorConfigurer
 		switch p.Type {
 		case "stcp":
@@ -50,7 +61,7 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		b.Name, b.Type = p.Owner+"."+p.Name, p.Type
 		b.ServerUser, b.ServerName, b.SecretKey = p.Owner, p.Name, p.Secret
 		b.BindAddr, b.BindPort = "127.0.0.1", p.Bind
-		c.Complete(common)
+		c.Complete()
 		if p.Owner == "" || p.Secret == "" || p.Bind < 1 || p.Bind > 65535 {
 			return nil, nil, fmt.Errorf("incomplete visitor %q", p.Name)
 		}
@@ -69,9 +80,16 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 		return
 	}
 	in := m.(*msg.ManagedConfig)
+	ctl.managed.mu.Lock()
+	defer ctl.managed.mu.Unlock()
+	s := &managedSnapshot{base: msg.ManagedReport{Revision: in.Revision}}
+	ctl.managed.current = s
+	s.base.Renewed, s.base.RenewError = ctl.renewManaged(in.RenewCert)
 	proxies, visitors, err := managedConfigs(ctl.sessionCtx.Common, in)
 	if err != nil {
 		ctl.xl.Errorf("managed config rejected: %v", err)
+		s.base.Error = "invalid"
+		_ = ctl.msgDispatcher.Send(&s.base)
 		return
 	}
 	// The Android app reads these two lines.
@@ -86,5 +104,12 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 	for _, v := range in.Visit {
 		ctl.xl.Infof("managed visit: 127.0.0.1:%d -> %s.%s", v.Bind, v.Owner, v.Name)
 	}
-	_ = ctl.UpdateAllConfigurer(proxies, visitors)
+	ctl.vm.UpdateAll(visitors)
+	ctl.pm.UpdateAll(proxies)
+	s.proxies, s.visitors = proxies, visitors
+	ack := ctl.managedReport(s, nil)
+	_ = ctl.msgDispatcher.Send(ack)
+	if len(proxies) > 0 {
+		ctl.requestManagedReport()
+	}
 }

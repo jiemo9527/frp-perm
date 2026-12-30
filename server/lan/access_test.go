@@ -90,9 +90,15 @@ func TestRefreshAndLogout(t *testing.T) {
 		t.Fatal("session credential")
 	}
 	req(ip, "state", v.Session, 200)
+	h = g.Handler(host, admin, "10.85.40.101", 6000)
+	req(ip, "state", v.Session, 200)
+	h = g.Handler(host, randomSecret(), "10.85.40.101", 6000)
+	req(ip, "state", v.Session, 401)
+	h = g.Handler(host, admin, "10.85.40.101", 6000)
 	req("10.85.40.3", "state", v.Session, 401)
 	req(ip, "login", v.Session, 401)
 	req(ip, "logout", v.Session, 204)
+	h = g.Handler(host, admin, "10.85.40.101", 6000)
 	req(ip, "state", v.Session, 401)
 	req(ip, "state", admin, http.StatusOK)
 }
