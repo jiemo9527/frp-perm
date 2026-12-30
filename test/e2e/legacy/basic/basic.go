@@ -12,12 +12,12 @@ import (
 	"github.com/fatedier/frp/test/e2e/framework"
 	"github.com/fatedier/frp/test/e2e/framework/consts"
 	"github.com/fatedier/frp/test/e2e/mock/server/httpserver"
-	"github.com/fatedier/frp/test/e2e/mock/server/streamserver"
+	"github.com/fatedier/frp/test/e2e/mock/server/stunserver"
 	"github.com/fatedier/frp/test/e2e/pkg/port"
 	"github.com/fatedier/frp/test/e2e/pkg/request"
 )
 
-var _ = ginkgo.Describe("[Feature: Basic]", func() {
+var _ = ginkgo.Describe("[Legacy] [Feature: Basic]", ginkgo.Label("legacy"), func() {
 	f := framework.NewDefaultFramework()
 
 	ginkgo.Describe("TCP && UDP", func() {
@@ -26,7 +26,8 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 			proxyType := t
 			ginkgo.It(fmt.Sprintf("Expose a %s echo server", strings.ToUpper(proxyType)), func() {
 				serverConf := consts.LegacyDefaultServerConfig
-				clientConf := consts.LegacyDefaultClientConfig
+				var clientConf strings.Builder
+				clientConf.WriteString(consts.LegacyDefaultClientConfig)
 
 				localPortName := ""
 				protocol := "tcp"
@@ -78,10 +79,10 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 
 				// build all client config
 				for _, test := range tests {
-					clientConf += getProxyConf(test.proxyName, test.portName, test.extraConfig) + "\n"
+					clientConf.WriteString(getProxyConf(test.proxyName, test.portName, test.extraConfig) + "\n")
 				}
 				// run frps and frpc
-				f.RunProcesses([]string{serverConf}, []string{clientConf})
+				f.RunProcesses(serverConf, []string{clientConf.String()})
 
 				for _, test := range tests {
 					framework.NewRequestExpect(f).
@@ -102,7 +103,8 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 			vhost_http_port = %d
 			`, vhostHTTPPort)
 
-			clientConf := consts.LegacyDefaultClientConfig
+			var clientConf strings.Builder
+			clientConf.WriteString(consts.LegacyDefaultClientConfig)
 
 			getProxyConf := func(proxyName string, customDomains string, extra string) string {
 				return fmt.Sprintf(`
@@ -147,13 +149,13 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 				if tests[i].customDomains == "" {
 					tests[i].customDomains = test.proxyName + ".example.com"
 				}
-				clientConf += getProxyConf(test.proxyName, tests[i].customDomains, test.extraConfig) + "\n"
+				clientConf.WriteString(getProxyConf(test.proxyName, tests[i].customDomains, test.extraConfig) + "\n")
 			}
 			// run frps and frpc
-			f.RunProcesses([]string{serverConf}, []string{clientConf})
+			f.RunProcesses(serverConf, []string{clientConf.String()})
 
 			for _, test := range tests {
-				for _, domain := range strings.Split(test.customDomains, ",") {
+				for domain := range strings.SplitSeq(test.customDomains, ",") {
 					domain = strings.TrimSpace(domain)
 					framework.NewRequestExpect(f).
 						Explain(test.proxyName + "-" + domain).
@@ -185,7 +187,8 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 			`, vhostHTTPSPort)
 
 			localPort := f.AllocPort()
-			clientConf := consts.LegacyDefaultClientConfig
+			var clientConf strings.Builder
+			clientConf.WriteString(consts.LegacyDefaultClientConfig)
 			getProxyConf := func(proxyName string, customDomains string, extra string) string {
 				return fmt.Sprintf(`
 				[%s]
@@ -229,10 +232,10 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 				if tests[i].customDomains == "" {
 					tests[i].customDomains = test.proxyName + ".example.com"
 				}
-				clientConf += getProxyConf(test.proxyName, tests[i].customDomains, test.extraConfig) + "\n"
+				clientConf.WriteString(getProxyConf(test.proxyName, tests[i].customDomains, test.extraConfig) + "\n")
 			}
 			// run frps and frpc
-			f.RunProcesses([]string{serverConf}, []string{clientConf})
+			f.RunProcesses(serverConf, []string{clientConf.String()})
 
 			tlsConfig, err := transport.NewServerTLSConfig("", "", "")
 			framework.ExpectNoError(err)
@@ -244,7 +247,7 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 			f.RunServer("", localServer)
 
 			for _, test := range tests {
-				for _, domain := range strings.Split(test.customDomains, ",") {
+				for domain := range strings.SplitSeq(test.customDomains, ",") {
 					domain = strings.TrimSpace(domain)
 					framework.NewRequestExpect(f).
 						Explain(test.proxyName + "-" + domain).
@@ -282,24 +285,25 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 			proxyType := t
 			ginkgo.It(fmt.Sprintf("Expose echo server with %s", strings.ToUpper(proxyType)), func() {
 				serverConf := consts.LegacyDefaultServerConfig
-				clientServerConf := consts.LegacyDefaultClientConfig + "\nuser = user1"
-				clientVisitorConf := consts.LegacyDefaultClientConfig + "\nuser = user1"
-				clientUser2VisitorConf := consts.LegacyDefaultClientConfig + "\nuser = user2"
-
-				localPortName := ""
+				clientConf := consts.LegacyDefaultClientConfig
+				localPortName := framework.TCPEchoServerPort
 				protocol := "tcp"
+				timeout := time.Second
 				switch proxyType {
-				case "stcp":
-					localPortName = framework.TCPEchoServerPort
-					protocol = "tcp"
 				case "sudp":
 					localPortName = framework.UDPEchoServerPort
 					protocol = "udp"
 				case "xtcp":
-					localPortName = framework.TCPEchoServerPort
-					protocol = "tcp"
-					ginkgo.Skip("stun server is not stable")
+					stun := stunserver.New(stunserver.EasyNAT)
+					f.RunServer("", stun)
+					clientConf += fmt.Sprintf("\nnat_hole_stun_server = %s\n", stun.Addr())
+					timeout = 10 * time.Second
 				}
+
+				var clientServerConf, clientVisitorConf, clientUser2VisitorConf strings.Builder
+				clientServerConf.WriteString(clientConf + "\nuser = user1")
+				clientVisitorConf.WriteString(clientConf + "\nuser = user1")
+				clientUser2VisitorConf.WriteString(clientConf + "\nuser = user2")
 
 				correctSK := "abc"
 				wrongSK := "123"
@@ -332,29 +336,25 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 					proxyExtraConfig   string
 					visitorExtraConfig string
 					expectError        bool
+					expectedXTCPLog    string
 					deployUser2Client  bool
-					// skipXTCP is used to skip xtcp test case
-					skipXTCP bool
 				}{
 					{
 						proxyName:    "normal",
 						bindPortName: port.GenName("Normal"),
 						visitorSK:    correctSK,
-						skipXTCP:     true,
 					},
 					{
 						proxyName:         "with-encryption",
 						bindPortName:      port.GenName("WithEncryption"),
 						visitorSK:         correctSK,
 						commonExtraConfig: "use_encryption = true",
-						skipXTCP:          true,
 					},
 					{
 						proxyName:         "with-compression",
 						bindPortName:      port.GenName("WithCompression"),
 						visitorSK:         correctSK,
 						commonExtraConfig: "use_compression = true",
-						skipXTCP:          true,
 					},
 					{
 						proxyName:    "with-encryption-and-compression",
@@ -364,13 +364,13 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 						use_encryption = true
 						use_compression = true
 						`,
-						skipXTCP: true,
 					},
 					{
-						proxyName:    "with-error-sk",
-						bindPortName: port.GenName("WithErrorSK"),
-						visitorSK:    wrongSK,
-						expectError:  true,
+						proxyName:       "with-error-sk",
+						bindPortName:    port.GenName("WithErrorSK"),
+						visitorSK:       wrongSK,
+						expectError:     true,
+						expectedXTCPLog: "nathole exchange info error: natHoleRespMsg get error info: xtcp connection of [user1.with-error-sk] auth failed",
 					},
 					{
 						proxyName:          "allowed-user",
@@ -387,6 +387,7 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 						proxyExtraConfig:   "allow_users = invalid",
 						visitorExtraConfig: "server_user = user1",
 						expectError:        true,
+						expectedXTCPLog:    "nathole precheck error: xtcp visitor user [user1] not allowed for [user1.not-allowed-user]",
 					},
 					{
 						proxyName:          "allow-all",
@@ -400,117 +401,43 @@ var _ = ginkgo.Describe("[Feature: Basic]", func() {
 
 				// build all client config
 				for _, test := range tests {
-					clientServerConf += getProxyServerConf(test.proxyName, test.commonExtraConfig+"\n"+test.proxyExtraConfig) + "\n"
+					clientServerConf.WriteString(getProxyServerConf(test.proxyName, test.commonExtraConfig+"\n"+test.proxyExtraConfig) + "\n")
 				}
 				for _, test := range tests {
 					config := getProxyVisitorConf(
 						test.proxyName, test.bindPortName, test.visitorSK, test.commonExtraConfig+"\n"+test.visitorExtraConfig,
 					) + "\n"
 					if test.deployUser2Client {
-						clientUser2VisitorConf += config
+						clientUser2VisitorConf.WriteString(config)
 					} else {
-						clientVisitorConf += config
+						clientVisitorConf.WriteString(config)
 					}
 				}
 				// run frps and frpc
-				f.RunProcesses([]string{serverConf}, []string{clientServerConf, clientVisitorConf, clientUser2VisitorConf})
+				_, clientProcesses := f.RunProcesses(serverConf, []string{
+					clientServerConf.String(), clientVisitorConf.String(), clientUser2VisitorConf.String(),
+				})
 
 				for _, test := range tests {
-					timeout := time.Second
-					if t == "xtcp" {
-						if test.skipXTCP {
-							continue
-						}
-						timeout = 10 * time.Second
+					xtcpRejection := proxyType == "xtcp" && test.expectedXTCPLog != ""
+					requestTimeout := timeout
+					if xtcpRejection {
+						requestTimeout = 2 * time.Second
 					}
 					framework.NewRequestExpect(f).
 						RequestModify(func(r *request.Request) {
-							r.Timeout(timeout)
+							r.Timeout(requestTimeout)
 						}).
 						Protocol(protocol).
 						PortName(test.bindPortName).
 						Explain(test.proxyName).
 						ExpectError(test.expectError).
 						Ensure()
+					if xtcpRejection {
+						framework.ExpectNoError(clientProcesses[1].WaitForOutput(test.expectedXTCPLog, 1, 5*time.Second))
+					}
 				}
 			})
 		}
-	})
-
-	ginkgo.Describe("TCPMUX", func() {
-		ginkgo.It("Type tcpmux", func() {
-			serverConf := consts.LegacyDefaultServerConfig
-			clientConf := consts.LegacyDefaultClientConfig
-
-			tcpmuxHTTPConnectPortName := port.GenName("TCPMUX")
-			serverConf += fmt.Sprintf(`
-			tcpmux_httpconnect_port = {{ .%s }}
-			`, tcpmuxHTTPConnectPortName)
-
-			getProxyConf := func(proxyName string, extra string) string {
-				return fmt.Sprintf(`
-				[%s]
-				type = tcpmux
-				multiplexer = httpconnect
-				local_port = {{ .%s }}
-				custom_domains = %s
-				`+extra, proxyName, port.GenName(proxyName), proxyName)
-			}
-
-			tests := []struct {
-				proxyName   string
-				extraConfig string
-			}{
-				{
-					proxyName: "normal",
-				},
-				{
-					proxyName:   "with-encryption",
-					extraConfig: "use_encryption = true",
-				},
-				{
-					proxyName:   "with-compression",
-					extraConfig: "use_compression = true",
-				},
-				{
-					proxyName: "with-encryption-and-compression",
-					extraConfig: `
-						use_encryption = true
-						use_compression = true
-					`,
-				},
-			}
-
-			// build all client config
-			for _, test := range tests {
-				clientConf += getProxyConf(test.proxyName, test.extraConfig) + "\n"
-
-				localServer := streamserver.New(streamserver.TCP, streamserver.WithBindPort(f.AllocPort()), streamserver.WithRespContent([]byte(test.proxyName)))
-				f.RunServer(port.GenName(test.proxyName), localServer)
-			}
-
-			// run frps and frpc
-			f.RunProcesses([]string{serverConf}, []string{clientConf})
-
-			// Request without HTTP connect should get error
-			framework.NewRequestExpect(f).
-				PortName(tcpmuxHTTPConnectPortName).
-				ExpectError(true).
-				Explain("request without HTTP connect expect error").
-				Ensure()
-
-			proxyURL := fmt.Sprintf("http://127.0.0.1:%d", f.PortByName(tcpmuxHTTPConnectPortName))
-			// Request with incorrect connect hostname
-			framework.NewRequestExpect(f).RequestModify(func(r *request.Request) {
-				r.Addr("invalid").Proxy(proxyURL)
-			}).ExpectError(true).Explain("request without HTTP connect expect error").Ensure()
-
-			// Request with correct connect hostname
-			for _, test := range tests {
-				framework.NewRequestExpect(f).RequestModify(func(r *request.Request) {
-					r.Addr(test.proxyName).Proxy(proxyURL)
-				}).ExpectResp([]byte(test.proxyName)).Explain(test.proxyName).Ensure()
-			}
-		})
 	})
 })

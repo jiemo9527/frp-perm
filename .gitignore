@@ -71,3 +71,8 @@ CLAUDE.md
 /frpc.toml
 /frps.toml
 /docker/data/
+.cache/
+node_modules/
+.claude/
+.sisyphus/
+.superpowers/

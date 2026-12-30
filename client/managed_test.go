@@ -16,10 +16,10 @@ func TestManagedConfigs(t *testing.T) {
 	if err != nil || len(p) != 1 || len(v) != 1 {
 		t.Fatal(err)
 	}
-	if b := p[0].GetBaseConfig(); b.Name != "home.rdp" || b.LocalIP != "127.0.0.1" || b.LocalPort != 3389 {
+	if b := p[0].GetBaseConfig(); b.Name != "rdp" || b.LocalIP != "127.0.0.1" || b.LocalPort != 3389 {
 		t.Fatal(b)
 	}
-	if b := v[0].GetBaseConfig(); b.ServerName != "pc.rdp.udp" || b.BindAddr != "127.0.0.1" || b.BindPort != 23389 {
+	if b := v[0].GetBaseConfig(); b.ServerName != "rdp.udp" || b.ServerUser != "pc" || b.BindAddr != "127.0.0.1" || b.BindPort != 23389 {
 		t.Fatal(b)
 	}
 	for _, bad := range []*msg.ManagedConfig{

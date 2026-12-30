@@ -17,9 +17,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
-
-	"github.com/fatedier/golib/errors"
 
 	"github.com/fatedier/frp/pkg/util/log"
 	netpkg "github.com/fatedier/frp/pkg/util/net"
@@ -50,6 +49,37 @@ type (
 	failHookFunc    func(net.Conn)
 )
 
+// MuxerOption configures a Muxer during construction.
+type MuxerOption func(*Muxer)
+
+func WithCheckAuthFunc(f func(conn net.Conn, username, password string, reqInfoMap map[string]string) (bool, error)) MuxerOption {
+	return func(v *Muxer) {
+		v.checkAuth = f
+	}
+}
+
+func WithSuccessHookFunc(f func(net.Conn, map[string]string) error) MuxerOption {
+	return func(v *Muxer) {
+		v.successHook = f
+	}
+}
+
+func WithFailHookFunc(f func(net.Conn)) MuxerOption {
+	return func(v *Muxer) {
+		v.failHook = f
+	}
+}
+
+func WithRewriteHostFunc(f func(net.Conn, string) (net.Conn, error)) MuxerOption {
+	return func(v *Muxer) {
+		v.rewriteHost = f
+	}
+}
+
+func defaultFailHook(c net.Conn) {
+	_ = c.Close()
+}
+
 // Muxer is a functional component used for https and tcpmux proxies.
 // It accepts connections and extracts vhost information from the beginning of the connection data.
 // It then routes the connection to its appropriate listener.
@@ -69,35 +99,24 @@ func NewMuxer(
 	listener net.Listener,
 	vhostFunc muxFunc,
 	timeout time.Duration,
+	opts ...MuxerOption,
 ) (mux *Muxer, err error) {
 	mux = &Muxer{
 		listener:       listener,
 		timeout:        timeout,
 		vhostFunc:      vhostFunc,
+		failHook:       defaultFailHook,
 		registryRouter: NewRouters(),
 	}
-	go mux.run()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(mux)
+		}
+	}
+	if mux.failHook == nil {
+		mux.failHook = defaultFailHook
+	}
 	return mux, nil
-}
-
-func (v *Muxer) SetCheckAuthFunc(f authFunc) *Muxer {
-	v.checkAuth = f
-	return v
-}
-
-func (v *Muxer) SetSuccessHookFunc(f successHookFunc) *Muxer {
-	v.successHook = f
-	return v
-}
-
-func (v *Muxer) SetFailHookFunc(f failHookFunc) *Muxer {
-	v.failHook = f
-	return v
-}
-
-func (v *Muxer) SetRewriteHostFunc(f hostRewriteFunc) *Muxer {
-	v.rewriteHost = f
-	return v
 }
 
 func (v *Muxer) Close() error {
@@ -124,6 +143,8 @@ type RouteConfig struct {
 	CreateConnFn           CreateConnFunc
 	ChooseEndpointFn       ChooseEndpointFunc
 	CreateConnByEndpointFn CreateConnByEndpointFunc
+
+	poolKeyPrefix string
 }
 
 // listen for a new domain name, if rewriteHost is not empty and rewriteHost func is not nil,
@@ -138,6 +159,7 @@ func (v *Muxer) Listen(ctx context.Context, cfg *RouteConfig) (l *Listener, err 
 		password:        cfg.Password,
 		mux:             v,
 		accept:          make(chan net.Conn),
+		done:            make(chan struct{}),
 		ctx:             ctx,
 	}
 	err = v.registryRouter.Add(cfg.Domain, cfg.Location, cfg.RouteByHTTPUser, l)
@@ -148,46 +170,16 @@ func (v *Muxer) Listen(ctx context.Context, cfg *RouteConfig) (l *Listener, err 
 }
 
 func (v *Muxer) getListener(name, path, httpUser string) (*Listener, bool) {
-	findRouter := func(inName, inPath, inHTTPUser string) (*Listener, bool) {
-		vr, ok := v.registryRouter.Get(inName, inPath, inHTTPUser)
-		if ok {
-			return vr.payload.(*Listener), true
-		}
-		// Try to check if there is one proxy that doesn't specify routerByHTTPUser, it means match all.
-		vr, ok = v.registryRouter.Get(inName, inPath, "")
-		if ok {
-			return vr.payload.(*Listener), true
-		}
-		return nil, false
-	}
-
-	// first we check the full hostname
-	// if not exist, then check the wildcard_domain such as *.example.com
-	l, ok := findRouter(name, path, httpUser)
+	vr, ok := v.registryRouter.getByRoute(name, path, httpUser)
 	if ok {
-		return l, true
-	}
-
-	domainSplit := strings.Split(name, ".")
-	for len(domainSplit) >= 3 {
-		domainSplit[0] = "*"
-		name = strings.Join(domainSplit, ".")
-
-		l, ok = findRouter(name, path, httpUser)
-		if ok {
-			return l, true
-		}
-		domainSplit = domainSplit[1:]
-	}
-	// Finally, try to check if there is one proxy that domain is "*" means match all domains.
-	l, ok = findRouter("*", path, httpUser)
-	if ok {
-		return l, true
+		return vr.payload.(*Listener), true
 	}
 	return nil, false
 }
 
-func (v *Muxer) run() {
+// Run accepts incoming connections from the underlying listener and dispatches
+// them until the listener is closed.
+func (v *Muxer) Run() {
 	for {
 		conn, err := v.listener.Accept()
 		if err != nil {
@@ -216,25 +208,29 @@ func (v *Muxer) handle(c net.Conn) {
 	l, ok := v.getListener(name, path, httpUser)
 	if !ok {
 		log.Debugf("http request for host [%s] path [%s] httpUser [%s] not found", name, path, httpUser)
-		v.failHook(sConn)
+		if v.failHook != nil {
+			v.failHook(sConn)
+		} else {
+			_ = sConn.Close()
+		}
 		return
 	}
 
 	xl := xlog.FromContextSafe(l.ctx)
-	if v.successHook != nil {
-		if err := v.successHook(c, reqInfoMap); err != nil {
-			xl.Infof("success func failure on vhost connection: %v", err)
+	// if checkAuth func exists and a username or password is configured,
+	// then verify user access
+	if l.mux.checkAuth != nil && (l.username != "" || l.password != "") {
+		ok, err := l.mux.checkAuth(c, l.username, l.password, reqInfoMap)
+		if !ok || err != nil {
+			xl.Debugf("auth failed for user: %s", l.username)
 			_ = c.Close()
 			return
 		}
 	}
 
-	// if checkAuth func is exist and username/password is set
-	// then verify user access
-	if l.mux.checkAuth != nil && l.username != "" {
-		ok, err := l.mux.checkAuth(c, l.username, l.password, reqInfoMap)
-		if !ok || err != nil {
-			xl.Debugf("auth failed for user: %s", l.username)
+	if v.successHook != nil {
+		if err := v.successHook(c, reqInfoMap); err != nil {
+			xl.Warnf("success func failure on vhost connection: %v", err)
 			_ = c.Close()
 			return
 		}
@@ -247,11 +243,12 @@ func (v *Muxer) handle(c net.Conn) {
 	c = sConn
 
 	xl.Debugf("new request host [%s] path [%s] httpUser [%s]", name, path, httpUser)
-	err = errors.PanicToError(func() {
-		l.accept <- c
-	})
-	if err != nil {
+	select {
+	case l.accept <- c:
+		// The connection is now owned by the Accept caller.
+	case <-l.done:
 		xl.Warnf("listener is already closed, ignore this request")
+		_ = c.Close()
 	}
 }
 
@@ -264,14 +261,18 @@ type Listener struct {
 	password        string
 	mux             *Muxer // for closing Muxer
 	accept          chan net.Conn
+	done            chan struct{}
+	closeOnce       sync.Once
 	ctx             context.Context
 }
 
 func (l *Listener) Accept() (net.Conn, error) {
 	xl := xlog.FromContextSafe(l.ctx)
-	conn, ok := <-l.accept
-	if !ok {
-		return nil, fmt.Errorf("listener closed")
+	var conn net.Conn
+	select {
+	case conn = <-l.accept:
+	case <-l.done:
+		return nil, net.ErrClosed
 	}
 
 	// if rewriteHost func is exist
@@ -290,8 +291,10 @@ func (l *Listener) Accept() (net.Conn, error) {
 }
 
 func (l *Listener) Close() error {
-	l.mux.registryRouter.Del(l.name, l.location, l.routeByHTTPUser)
-	close(l.accept)
+	l.closeOnce.Do(func() {
+		l.mux.registryRouter.Del(l.name, l.location, l.routeByHTTPUser)
+		close(l.done)
+	})
 	return nil
 }
 

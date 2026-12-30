@@ -15,13 +15,14 @@
 package visitor
 
 import (
+	"crypto/cipher"
+	"errors"
 	"fmt"
-	"io"
 	"net"
 	"slices"
 	"sync"
 
-	libio "github.com/fatedier/golib/io"
+	libcrypto "github.com/fatedier/golib/crypto"
 
 	netpkg "github.com/fatedier/frp/pkg/util/net"
 	"github.com/fatedier/frp/pkg/util/util"
@@ -30,6 +31,7 @@ import (
 type listenerBundle struct {
 	l          *netpkg.InternalListener
 	sk         string
+	encBlock   cipher.Block
 	allowUsers []string
 }
 
@@ -47,6 +49,11 @@ func NewManager() *Manager {
 }
 
 func (vm *Manager) Listen(name string, sk string, allowUsers []string) (*netpkg.InternalListener, error) {
+	block, err := libcrypto.NewBlock([]byte(sk))
+	if err != nil {
+		return nil, fmt.Errorf("derive visitor encryption block: %w", err)
+	}
+
 	vm.mu.Lock()
 	defer vm.mu.Unlock()
 
@@ -58,44 +65,120 @@ func (vm *Manager) Listen(name string, sk string, allowUsers []string) (*netpkg.
 	vm.listeners[name] = &listenerBundle{
 		l:          l,
 		sk:         sk,
+		encBlock:   block,
 		allowUsers: allowUsers,
 	}
 	return l, nil
 }
 
-func (vm *Manager) NewConn(name string, conn net.Conn, timestamp int64, signKey string,
+// PreparedConn represents an admitted visitor connection whose listener slot
+// has been reserved without exposing the connection to Accept yet.
+type PreparedConn struct {
+	reservation *netpkg.InternalListenerReservation
+	conn        net.Conn
+}
+
+// Commit publishes the prepared connection to the listener's Accept.
+// If the listener was closed before Commit, Commit closes the prepared
+// connection (including any encryption/compression wrappers) and returns net.ErrClosed.
+func (p *PreparedConn) Commit() error {
+	if p == nil {
+		return net.ErrClosed
+	}
+	err := p.reservation.Commit(p.conn)
+	if errors.Is(err, net.ErrClosed) && p.conn != nil {
+		_ = p.conn.Close()
+	}
+	return err
+}
+
+// Cancel releases the reserved listener slot and closes the prepared connection
+// if it has not already been committed or canceled.
+func (p *PreparedConn) Cancel() {
+	if p == nil {
+		return
+	}
+	if p.reservation.Cancel() && p.conn != nil {
+		_ = p.conn.Close()
+	}
+}
+
+// PrepareConn validates visitor authorization, reserves a listener queue slot,
+// and wraps conn for delivery without exposing it to Accept until Commit is called.
+// On error, ownership of the original raw conn remains with the caller.
+func (vm *Manager) PrepareConn(name string, conn net.Conn, timestamp int64, signKey string,
 	useEncryption bool, useCompression bool, visitorUser string,
-) (err error) {
+	wireProtocol string, udpPacketCodecs ...string,
+) (*PreparedConn, error) {
+	udpPacketCodec := ""
+	if len(udpPacketCodecs) > 0 {
+		udpPacketCodec = udpPacketCodecs[0]
+	}
 	vm.mu.RLock()
 	defer vm.mu.RUnlock()
 
-	if l, ok := vm.listeners[name]; ok {
-		if util.GetAuthKey(l.sk, timestamp) != signKey {
-			err = fmt.Errorf("visitor connection of [%s] auth failed", name)
-			return
-		}
-
-		if !slices.Contains(l.allowUsers, visitorUser) && !slices.Contains(l.allowUsers, "*") {
-			err = fmt.Errorf("visitor connection of [%s] user [%s] not allowed", name, visitorUser)
-			return
-		}
-
-		var rwc io.ReadWriteCloser = conn
-		if useEncryption {
-			if rwc, err = libio.WithEncryption(rwc, []byte(l.sk)); err != nil {
-				err = fmt.Errorf("create encryption connection failed: %v", err)
-				return
-			}
-		}
-		if useCompression {
-			rwc = libio.WithCompression(rwc)
-		}
-		err = l.l.PutConn(netpkg.WrapReadWriteCloserToConn(rwc, conn))
-	} else {
-		err = fmt.Errorf("custom listener for [%s] doesn't exist", name)
-		return
+	l, ok := vm.listeners[name]
+	if !ok {
+		return nil, fmt.Errorf("custom listener for [%s] doesn't exist", name)
 	}
-	return
+	if util.GetAuthKey(l.sk, timestamp) != signKey {
+		return nil, fmt.Errorf("visitor connection of [%s] auth failed", name)
+	}
+	if !slices.Contains(l.allowUsers, visitorUser) && !slices.Contains(l.allowUsers, "*") {
+		return nil, fmt.Errorf("visitor connection of [%s] user [%s] not allowed", name, visitorUser)
+	}
+
+	// Reserve the listener slot before wrapping conn so closed/full rejections
+	// leave the original raw conn untouched for error responses and avoid codec churn.
+	reservation, err := l.l.Reserve()
+	if err != nil {
+		return nil, err
+	}
+
+	wrapped := conn
+	if useEncryption {
+		if wrapped, err = netpkg.WithEncryptionBlockConn(wrapped, l.encBlock); err != nil {
+			reservation.Cancel()
+			return nil, fmt.Errorf("create encryption connection failed: %w", err)
+		}
+	}
+	if useCompression {
+		wrapped = netpkg.WithCompressionConn(wrapped)
+	}
+	return &PreparedConn{
+		reservation: reservation,
+		conn: &wireProtocolConn{
+			Conn:           wrapped,
+			wireProtocol:   wireProtocol,
+			udpPacketCodec: udpPacketCodec,
+		},
+	}, nil
+}
+
+func (vm *Manager) NewConn(name string, conn net.Conn, timestamp int64, signKey string,
+	useEncryption bool, useCompression bool, visitorUser string,
+	wireProtocol string, udpPacketCodecs ...string,
+) error {
+	prepared, err := vm.PrepareConn(name, conn, timestamp, signKey,
+		useEncryption, useCompression, visitorUser, wireProtocol, udpPacketCodecs...)
+	if err != nil {
+		return err
+	}
+	return prepared.Commit()
+}
+
+type wireProtocolConn struct {
+	net.Conn
+	wireProtocol   string
+	udpPacketCodec string
+}
+
+func (c *wireProtocolConn) WireProtocol() string {
+	return c.wireProtocol
+}
+
+func (c *wireProtocolConn) UDPPacketCodec() string {
+	return c.udpPacketCodec
 }
 
 func (vm *Manager) CloseListener(name string) {

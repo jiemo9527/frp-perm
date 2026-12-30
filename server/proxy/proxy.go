@@ -16,6 +16,8 @@ package proxy
 
 import (
 	"context"
+	"crypto/cipher"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	libcrypto "github.com/fatedier/golib/crypto"
 	libio "github.com/fatedier/golib/io"
 	"golang.org/x/time/rate"
 
@@ -31,10 +34,12 @@ import (
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/msg"
 	plugin "github.com/fatedier/frp/pkg/plugin/server"
+	"github.com/fatedier/frp/pkg/proto/wire"
 	"github.com/fatedier/frp/pkg/util/limit"
 	netpkg "github.com/fatedier/frp/pkg/util/net"
 	"github.com/fatedier/frp/pkg/util/xlog"
 	"github.com/fatedier/frp/server/controller"
+	"github.com/fatedier/frp/server/group"
 	"github.com/fatedier/frp/server/metrics"
 )
 
@@ -44,7 +49,26 @@ func RegisterProxyFactory(proxyConfType reflect.Type, factory func(*BaseProxy) P
 	proxyFactoryRegistry[proxyConfType] = factory
 }
 
-type GetWorkConnFn func() (net.Conn, error)
+type WorkConn struct {
+	conn *msg.Conn
+}
+
+func NewWorkConn(conn *msg.Conn) *WorkConn {
+	return &WorkConn{conn: conn}
+}
+
+func (c *WorkConn) Start(m *msg.StartWorkConn) (net.Conn, error) {
+	if err := c.conn.WriteMsg(m); err != nil {
+		return nil, err
+	}
+	return c.conn, nil
+}
+
+func (c *WorkConn) Close() error {
+	return c.conn.Close()
+}
+
+type GetWorkConnFn func() (*WorkConn, error)
 
 type Proxy interface {
 	Context() context.Context
@@ -61,22 +85,25 @@ type Proxy interface {
 }
 
 type BaseProxy struct {
-	name          string
-	rc            *controller.ResourceController
-	listeners     []net.Listener
-	usedPortsNum  int
-	poolCount     int
-	getWorkConnFn GetWorkConnFn
-	serverCfg     *v1.ServerConfig
-	encryptionKey []byte
-	limiter       *rate.Limiter
-	userInfo      plugin.UserInfo
-	loginMsg      *msg.Login
-	configurer    v1.ProxyConfigurer
+	name            string
+	rc              *controller.ResourceController
+	listeners       []net.Listener
+	usedPortsNum    int
+	poolCount       int
+	getWorkConnFn   GetWorkConnFn
+	serverCfg       *v1.ServerConfig
+	encryptionBlock cipher.Block
+	limiter         *rate.Limiter
+	userInfo        plugin.UserInfo
+	loginMsg        *msg.Login
+	configurer      v1.ProxyConfigurer
+	wireProtocol    string
+	udpPacketCodec  string
 
-	mu  sync.RWMutex
-	xl  *xlog.Logger
-	ctx context.Context
+	mu              sync.RWMutex
+	xl              *xlog.Logger
+	ctx             context.Context
+	cancelUserConns context.CancelFunc
 }
 
 func (pxy *BaseProxy) GetName() string {
@@ -114,6 +141,9 @@ func (pxy *BaseProxy) GetConfigurer() v1.ProxyConfigurer {
 func (pxy *BaseProxy) Close() {
 	xl := xlog.FromContextSafe(pxy.ctx)
 	xl.Infof("proxy closing")
+	if pxy.cancelUserConns != nil {
+		pxy.cancelUserConns()
+	}
 	for _, l := range pxy.listeners {
 		l.Close()
 	}
@@ -125,13 +155,14 @@ func (pxy *BaseProxy) GetWorkConnFromPool(src, dst net.Addr) (workConn net.Conn,
 	xl := xlog.FromContextSafe(pxy.ctx)
 	// try all connections from the pool
 	for i := 0; i < pxy.poolCount+1; i++ {
-		if workConn, err = pxy.getWorkConnFn(); err != nil {
+		var pxyWorkConn *WorkConn
+		if pxyWorkConn, err = pxy.getWorkConnFn(); err != nil {
 			xl.Warnf("failed to get work connection: %v", err)
 			return
 		}
-		xl.Debugf("get a new work connection: [%s]", workConn.RemoteAddr().String())
-		xl.Spawn().AppendPrefix(pxy.GetName())
-		workConn = netpkg.NewContextConn(pxy.ctx, workConn)
+		if xl.IsDebugEnabled() {
+			xl.Debugf("get a new work connection: [%s]", pxyWorkConn.conn.RemoteAddr().String())
+		}
 
 		var (
 			srcAddr    string
@@ -150,7 +181,7 @@ func (pxy *BaseProxy) GetWorkConnFromPool(src, dst net.Addr) (workConn net.Conn,
 			dstAddr, dstPortStr, _ = net.SplitHostPort(dst.String())
 			dstPort, _ = strconv.ParseUint(dstPortStr, 10, 16)
 		}
-		err := msg.WriteMsg(workConn, &msg.StartWorkConn{
+		workConn, err = pxyWorkConn.Start(&msg.StartWorkConn{
 			ProxyName: pxy.GetName(),
 			SrcAddr:   srcAddr,
 			SrcPort:   uint16(srcPort),
@@ -160,22 +191,56 @@ func (pxy *BaseProxy) GetWorkConnFromPool(src, dst net.Addr) (workConn net.Conn,
 		})
 		if err != nil {
 			xl.Warnf("failed to send message to work connection from pool: %v, times: %d", err, i)
-			workConn.Close()
+			pxyWorkConn.Close()
+			workConn = nil
 		} else {
+			workConn = netpkg.NewContextConn(pxy.ctx, workConn)
 			break
 		}
 	}
 
 	if err != nil {
-		xl.Errorf("try to get work connection failed in the end")
+		xl.Warnf("try to get work connection failed in the end: %v", err)
 		return
 	}
 	return
 }
 
+// startVisitorListener sets up a VisitorManager listener for visitor-based proxies (STCP, SUDP).
+func (pxy *BaseProxy) startVisitorListener(secretKey string, allowUsers []string, proxyType string) error {
+	// if allowUsers is empty, only allow same user from proxy
+	if len(allowUsers) == 0 {
+		allowUsers = []string{pxy.GetUserInfo().User}
+	}
+	listener, err := pxy.rc.VisitorManager.Listen(pxy.GetName(), secretKey, allowUsers)
+	if err != nil {
+		return err
+	}
+	pxy.listeners = append(pxy.listeners, listener)
+	pxy.xl.Infof("%s proxy custom listen success", proxyType)
+	pxy.startCommonTCPListenersHandler()
+	return nil
+}
+
+// buildDomains constructs a list of domains from custom domains and subdomain configuration.
+func (pxy *BaseProxy) buildDomains(customDomains []string, subDomain string) []string {
+	domains := make([]string, 0, len(customDomains)+1)
+	for _, d := range customDomains {
+		if d != "" {
+			domains = append(domains, d)
+		}
+	}
+	if subDomain != "" {
+		domains = append(domains, subDomain+"."+pxy.serverCfg.SubDomainHost)
+	}
+	return domains
+}
+
 // startCommonTCPListenersHandler start a goroutine handler for each listener.
 func (pxy *BaseProxy) startCommonTCPListenersHandler() {
 	xl := xlog.FromContextSafe(pxy.ctx)
+	ctx, cancel := context.WithCancel(pxy.ctx)
+	pxy.cancelUserConns = cancel
 	for _, listener := range pxy.listeners {
 		go func(l net.Listener) {
 			var tempDelay time.Duration // how long to sleep on accept failure
@@ -199,18 +264,63 @@ func (pxy *BaseProxy) startCommonTCPListenersHandler() {
 						continue
 					}
 
-					xl.Warnf("listener is closed: %s", err)
+					if errors.Is(err, net.ErrClosed) || errors.Is(err, group.ErrListenerClosed) {
+						xl.Debugf("listener is closed: %v", err)
+					} else {
+						xl.Warnf("listener accept error: %v", err)
+					}
 					return
 				}
 				xl.Infof("get a user connection [%s]", c.RemoteAddr().String())
-				go pxy.handleUserTCPConnection(c)
+				go pxy.handleUserTCPConnection(ctx, c)
 			}
 		}(listener)
 	}
 }
 
+// The server limits the uncompressed payload, above encryption and compression.
+func (pxy *BaseProxy) wrapWorkConn(conn net.Conn) (net.Conn, error) {
+	transport := pxy.configurer.GetBaseConfig().Transport
+	if transport.UseEncryption {
+		encrypted, err := netpkg.WithEncryptionBlockConn(conn, pxy.encryptionBlock)
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("create encryption stream error: %w", err)
+		}
+		conn = encrypted
+	}
+	if transport.UseCompression {
+		conn = netpkg.WithCompressionConn(conn)
+	}
+	return limit.NewConn(conn, pxy.GetLimiter()), nil
+}
+
+func (pxy *BaseProxy) wrapStatsConn(conn net.Conn) net.Conn {
+	name := pxy.GetName()
+	proxyType := pxy.GetConfigurer().GetBaseConfig().Type
+	var statsClock *netpkg.CoarseClock
+	if pxy.rc != nil {
+		statsClock = pxy.rc.StatsClock
+	}
+	return netpkg.WrapStatsConn(
+		conn,
+		func(readDelta, writeDelta int64) {
+			if writeDelta > 0 {
+				metrics.Server.AddTrafficIn(name, proxyType, writeDelta)
+			}
+			if readDelta > 0 {
+				metrics.Server.AddTrafficOut(name, proxyType, readDelta)
+			}
+		},
+		netpkg.WithStatsCoarseClock(statsClock),
+		netpkg.WithStatsCloseFunc(func() {
+			metrics.Server.CloseConnection(name, proxyType)
+		}),
+	)
+}
+
 // HandleUserTCPConnection is used for incoming user TCP connections.
-func (pxy *BaseProxy) handleUserTCPConnection(userConn net.Conn) {
+func (pxy *BaseProxy) handleUserTCPConnection(ctx context.Context, userConn net.Conn) {
 	xl := xlog.FromContextSafe(pxy.Context())
 	defer userConn.Close()
 
@@ -223,7 +333,7 @@ func (pxy *BaseProxy) handleUserTCPConnection(userConn net.Conn) {
 		ProxyType:  cfg.Type,
 		RemoteAddr: userConn.RemoteAddr().String(),
 	}
-	_, err := rc.PluginManager.NewUserConn(content)
+	_, err := rc.PluginManager.NewUserConn(ctx, content)
 	if err != nil {
 		xl.Warnf("the user conn [%s] was rejected, err:%v", content.RemoteAddr, err)
 		return
@@ -234,41 +344,218 @@ func (pxy *BaseProxy) handleUserTCPConnection(userConn net.Conn) {
 	if err != nil {
 		return
 	}
-	defer workConn.Close()
 
-	var local io.ReadWriteCloser = workConn
-	xl.Tracef("handler user tcp connection, use_encryption: %t, use_compression: %t",
+	xl.Tracef("handle user tcp connection, useEncryption: %t, useCompression: %t",
 		cfg.Transport.UseEncryption, cfg.Transport.UseCompression)
-	if cfg.Transport.UseEncryption {
-		local, err = libio.WithEncryption(local, pxy.encryptionKey)
-		if err != nil {
-			xl.Errorf("create encryption stream error: %v", err)
-			return
-		}
-	}
-	if cfg.Transport.UseCompression {
-		var recycleFn func()
-		local, recycleFn = libio.WithCompressionFromPool(local)
-		defer recycleFn()
+	local, err := pxy.wrapWorkConn(workConn)
+	if err != nil {
+		xl.Errorf("wrap work connection: %v", err)
+		return
 	}
 
-	if pxy.GetLimiter() != nil {
-		local = libio.WrapReadWriteCloser(limit.NewReader(local, pxy.GetLimiter()), limit.NewWriter(local, pxy.GetLimiter()), func() error {
-			return local.Close()
-		})
+	if xl.IsDebugEnabled() {
+		xl.Debugf("join connections, workConn(l[%s] r[%s]) userConn(l[%s] r[%s])", workConn.LocalAddr().String(),
+			workConn.RemoteAddr().String(), userConn.LocalAddr().String(), userConn.RemoteAddr().String())
 	}
-
-	xl.Debugf("join connections, workConn(l[%s] r[%s]) userConn(l[%s] r[%s])", workConn.LocalAddr().String(),
-		workConn.RemoteAddr().String(), userConn.LocalAddr().String(), userConn.RemoteAddr().String())
 
 	name := pxy.GetName()
 	proxyType := cfg.Type
+	local = pxy.wrapStatsConn(local)
 	metrics.Server.OpenConnection(name, proxyType)
-	inCount, outCount, _ := libio.Join(local, userConn)
-	metrics.Server.CloseConnection(name, proxyType)
-	metrics.Server.AddTrafficIn(name, proxyType, inCount)
-	metrics.Server.AddTrafficOut(name, proxyType, outCount)
+	defer local.Close()
+
+	_ = pxy.joinUserConnection(local, userConn, proxyType, xl)
+	_ = local.Close()
 	xl.Debugf("join connections closed")
+}
+
+func (pxy *BaseProxy) joinUserConnection(local io.ReadWriteCloser, userConn net.Conn, proxyType string, xl *xlog.Logger) []error {
+	visitorWireProtocol := wireProtocolFromConn(userConn)
+	visitorUDPPacketCodec := udpPacketCodecFromConn(userConn)
+	if proxyType == string(v1.ProxyTypeSUDP) {
+		mixed, err := isMixedSUDPPacketEncoding(pxy.wireProtocol, pxy.udpPacketCodec, visitorWireProtocol, visitorUDPPacketCodec)
+		if err != nil {
+			return []error{err}
+		}
+		if mixed {
+			xl.Debugf("bridge mixed SUDP payload codecs, proxy [%s/%s], visitor [%s/%s]",
+				normalizeWireProtocol(pxy.wireProtocol), pxy.udpPacketCodec,
+				normalizeWireProtocol(visitorWireProtocol), visitorUDPPacketCodec)
+			return joinSUDPMessageBridge(local, userConn, pxy.wireProtocol, pxy.udpPacketCodec, visitorWireProtocol, visitorUDPPacketCodec, xl)
+		}
+	}
+	_, _, errs := libio.Join(local, userConn)
+	return errs
+}
+
+type wireProtocolGetter interface {
+	WireProtocol() string
+}
+
+type udpPacketCodecGetter interface {
+	UDPPacketCodec() string
+}
+
+func wireProtocolFromConn(conn net.Conn) string {
+	if getter, ok := conn.(wireProtocolGetter); ok {
+		return getter.WireProtocol()
+	}
+	return ""
+}
+
+func udpPacketCodecFromConn(conn net.Conn) string {
+	if getter, ok := conn.(udpPacketCodecGetter); ok {
+		return getter.UDPPacketCodec()
+	}
+	return ""
+}
+
+func isMixedWireProtocol(left, right string) bool {
+	return normalizeWireProtocol(left) != normalizeWireProtocol(right)
+}
+
+func isMixedSUDPPacketEncoding(leftWire, leftCodec, rightWire, rightCodec string) (bool, error) {
+	leftCodec, err := normalizeUDPPacketCodec(leftWire, leftCodec)
+	if err != nil {
+		return false, fmt.Errorf("invalid left SUDP packet encoding: %w", err)
+	}
+	rightCodec, err = normalizeUDPPacketCodec(rightWire, rightCodec)
+	if err != nil {
+		return false, fmt.Errorf("invalid right SUDP packet encoding: %w", err)
+	}
+	return normalizeWireProtocol(leftWire) != normalizeWireProtocol(rightWire) || leftCodec != rightCodec, nil
+}
+
+func normalizeUDPPacketCodec(wireProtocol, codec string) (string, error) {
+	switch wireProtocol {
+	case "", wire.ProtocolV1:
+		if codec != "" {
+			return "", fmt.Errorf("UDP packet codec %q requires wire protocol v2", codec)
+		}
+		return "", nil
+	case wire.ProtocolV2:
+		if codec == "" || codec == wire.UDPPacketCodecBinary {
+			return codec, nil
+		}
+		return "", fmt.Errorf("unsupported UDP packet codec %q", codec)
+	default:
+		return "", fmt.Errorf("unsupported wire protocol %q", wireProtocol)
+	}
+}
+
+func normalizeWireProtocol(wireProtocol string) string {
+	if wireProtocol == wire.ProtocolV2 {
+		return wire.ProtocolV2
+	}
+	return wire.ProtocolV1
+}
+
+func joinSUDPMessageBridge(
+	proxyConn io.ReadWriteCloser,
+	visitorConn io.ReadWriteCloser,
+	proxyWireProtocol string,
+	proxyUDPPacketCodec string,
+	visitorWireProtocol string,
+	visitorUDPPacketCodec string,
+	xl *xlog.Logger,
+) (errs []error) {
+	proxyRW, err := msg.NewUDPPacketReadWriter(proxyConn, proxyWireProtocol, proxyUDPPacketCodec)
+	if err != nil {
+		return []error{err}
+	}
+	visitorRW, err := msg.NewUDPPacketReadWriter(visitorConn, visitorWireProtocol, visitorUDPPacketCodec)
+	if err != nil {
+		return []error{err}
+	}
+
+	var (
+		once       sync.Once
+		wait       sync.WaitGroup
+		recordErrs = make([]error, 2)
+	)
+	closeBoth := func() {
+		_ = proxyConn.Close()
+		_ = visitorConn.Close()
+	}
+
+	wait.Add(2)
+	go func() {
+		defer wait.Done()
+		defer once.Do(closeBoth)
+		recordErrs[0] = bridgeSUDPProxyToVisitor(proxyRW, visitorRW, xl)
+	}()
+	go func() {
+		defer wait.Done()
+		defer once.Do(closeBoth)
+		recordErrs[1] = bridgeSUDPVisitorToProxy(visitorRW, proxyRW, xl)
+	}()
+	wait.Wait()
+
+	for _, err := range recordErrs {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return
+}
+
+func bridgeSUDPProxyToVisitor(from msg.ReadWriter, to msg.ReadWriter, xl *xlog.Logger) error {
+	var pkt msg.UDPPacket
+	for {
+		rawMsg, err := msg.ReadUDPMsg(from, &pkt)
+		if err != nil {
+			return normalizeSUDPBridgeError(err)
+		}
+
+		switch m := rawMsg.(type) {
+		case *msg.UDPPacket:
+			if err := to.WriteMsg(m); err != nil {
+				return normalizeSUDPBridgeError(err)
+			}
+		case *msg.Ping:
+			traceSUDPBridge(xl, "bridge SUDP ping from proxy to visitor")
+			if err := to.WriteMsg(m); err != nil {
+				return normalizeSUDPBridgeError(err)
+			}
+		default:
+			return fmt.Errorf("unexpected SUDP proxy message %T", rawMsg)
+		}
+	}
+}
+
+func bridgeSUDPVisitorToProxy(from msg.ReadWriter, to msg.ReadWriter, xl *xlog.Logger) error {
+	var pkt msg.UDPPacket
+	for {
+		rawMsg, err := msg.ReadUDPMsg(from, &pkt)
+		if err != nil {
+			return normalizeSUDPBridgeError(err)
+		}
+
+		switch m := rawMsg.(type) {
+		case *msg.UDPPacket:
+			if err := to.WriteMsg(m); err != nil {
+				return normalizeSUDPBridgeError(err)
+			}
+		case *msg.Ping:
+			traceSUDPBridge(xl, "drop SUDP ping from visitor to proxy")
+			continue
+		default:
+			return fmt.Errorf("unexpected SUDP visitor message %T", rawMsg)
+		}
+	}
+}
+
+func normalizeSUDPBridgeError(err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func traceSUDPBridge(xl *xlog.Logger, format string, args ...any) {
+	if xl != nil {
+		xl.Tracef(format, args...)
+	}
 }
 
 type Options struct {
@@ -280,6 +567,9 @@ type Options struct {
 	Configurer         v1.ProxyConfigurer
 	ServerCfg          *v1.ServerConfig
 	EncryptionKey      []byte
+	EncryptionBlock    cipher.Block
+	WireProtocol       string
+	UDPPacketCodec     string
 }
 
 func NewProxy(ctx context.Context, options *Options) (pxy Proxy, err error) {
@@ -289,23 +579,33 @@ func NewProxy(ctx context.Context, options *Options) (pxy Proxy, err error) {
 	var limiter *rate.Limiter
 	limitBytes := configurer.GetBaseConfig().Transport.BandwidthLimit.Bytes()
 	if limitBytes > 0 && configurer.GetBaseConfig().Transport.BandwidthLimitMode == types.BandwidthLimitModeServer {
-		limiter = rate.NewLimiter(rate.Limit(float64(limitBytes)), int(limitBytes))
+		limiter = limit.NewBandwidthLimiter(limitBytes)
+	}
+
+	block := options.EncryptionBlock
+	if block == nil && configurer.GetBaseConfig().Transport.UseEncryption {
+		block, err = libcrypto.NewBlock(options.EncryptionKey)
+		if err != nil {
+			return nil, fmt.Errorf("derive proxy encryption block: %w", err)
+		}
 	}
 
 	basePxy := BaseProxy{
-		name:          configurer.GetBaseConfig().Name,
-		rc:            options.ResourceController,
-		listeners:     make([]net.Listener, 0),
-		poolCount:     options.PoolCount,
-		getWorkConnFn: options.GetWorkConnFn,
-		serverCfg:     options.ServerCfg,
-		encryptionKey: options.EncryptionKey,
-		limiter:       limiter,
-		xl:            xl,
-		ctx:           xlog.NewContext(ctx, xl),
-		userInfo:      options.UserInfo,
-		loginMsg:      options.LoginMsg,
-		configurer:    configurer,
+		name:            configurer.GetBaseConfig().Name,
+		rc:              options.ResourceController,
+		listeners:       make([]net.Listener, 0),
+		poolCount:       options.PoolCount,
+		getWorkConnFn:   options.GetWorkConnFn,
+		serverCfg:       options.ServerCfg,
+		encryptionBlock: block,
+		limiter:         limiter,
+		xl:              xl,
+		ctx:             xlog.NewContext(ctx, xl),
+		userInfo:        options.UserInfo,
+		loginMsg:        options.LoginMsg,
+		configurer:      configurer,
+		wireProtocol:    options.WireProtocol,
+		udpPacketCodec:  options.UDPPacketCodec,
 	}
 
 	factory := proxyFactoryRegistry[reflect.TypeOf(configurer)]

@@ -25,6 +25,7 @@ import (
 	"github.com/samber/lo"
 
 	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/fatedier/frp/pkg/msg"
 	"github.com/fatedier/frp/pkg/transport"
 	"github.com/fatedier/frp/pkg/util/xlog"
 	"github.com/fatedier/frp/pkg/vnet"
@@ -39,8 +40,9 @@ type Manager struct {
 	checkInterval           time.Duration
 	keepVisitorsRunningOnce sync.Once
 
-	mu  sync.RWMutex
-	ctx context.Context
+	closed bool
+	mu     sync.RWMutex
+	ctx    context.Context
 
 	stopCh chan struct{}
 }
@@ -49,10 +51,15 @@ func NewManager(
 	ctx context.Context,
 	runID string,
 	clientCfg *v1.ClientCommonConfig,
-	connectServer func() (net.Conn, error),
+	connectServer func() (*msg.Conn, error),
 	msgTransporter transport.MessageTransporter,
 	vnetController *vnet.Controller,
+	udpPacketCodecs ...string,
 ) *Manager {
+	udpPacketCodec := ""
+	if len(udpPacketCodecs) > 0 {
+		udpPacketCodec = udpPacketCodecs[0]
+	}
 	m := &Manager{
 		clientCfg:     clientCfg,
 		cfgs:          make(map[string]v1.VisitorConfigurer),
@@ -67,6 +74,7 @@ func NewManager(
 		vnetController:  vnetController,
 		transferConnFn:  m.TransferConn,
 		runID:           runID,
+		udpPacketCodec:  udpPacketCodec,
 	}
 	return m
 }
@@ -86,6 +94,10 @@ func (vm *Manager) keepVisitorsRunning() {
 			return
 		case <-ticker.C:
 			vm.mu.Lock()
+			if vm.closed {
+				vm.mu.Unlock()
+				return
+			}
 			for _, cfg := range vm.cfgs {
 				name := cfg.GetBaseConfig().Name
 				if _, exist := vm.visitors[name]; !exist {
@@ -101,14 +113,16 @@ func (vm *Manager) keepVisitorsRunning() {
 func (vm *Manager) Close() {
 	vm.mu.Lock()
 	defer vm.mu.Unlock()
+	if vm.closed {
+		return
+	}
+	vm.closed = true
 	for _, v := range vm.visitors {
 		v.Close()
 	}
-	select {
-	case <-vm.stopCh:
-	default:
-		close(vm.stopCh)
-	}
+	vm.visitors = make(map[string]Visitor)
+	vm.cfgs = make(map[string]v1.VisitorConfigurer)
+	close(vm.stopCh)
 }
 
 // Hold lock before calling this function.
@@ -117,20 +131,27 @@ func (vm *Manager) startVisitor(cfg v1.VisitorConfigurer) (err error) {
 	name := cfg.GetBaseConfig().Name
 	visitor, err := NewVisitor(vm.ctx, cfg, vm.clientCfg, vm.helper)
 	if err != nil {
-		xl.Warnf("new visitor error: %v", err)
+		xl.Warnf("[%s] new visitor error: %v", name, err)
 		return
 	}
 	err = visitor.Run()
 	if err != nil {
-		xl.Warnf("start error: %v", err)
+		visitor.Close()
+		xl.Warnf("[%s] start error: %v", name, err)
 	} else {
 		vm.visitors[name] = visitor
-		xl.Infof("start visitor success")
+		xl.Infof("[%s] start visitor success", name)
 	}
 	return
 }
 
 func (vm *Manager) UpdateAll(cfgs []v1.VisitorConfigurer) {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if vm.closed {
+		return
+	}
+
 	if len(cfgs) > 0 {
 		// Only start keepVisitorsRunning goroutine once and only when there is at least one visitor.
 		vm.keepVisitorsRunningOnce.Do(func() {
@@ -142,8 +163,6 @@ func (vm *Manager) UpdateAll(cfgs []v1.VisitorConfigurer) {
 	cfgsMap := lo.KeyBy(cfgs, func(c v1.VisitorConfigurer) string {
 		return c.GetBaseConfig().Name
 	})
-	vm.mu.Lock()
-	defer vm.mu.Unlock()
 
 	delNames := make([]string, 0)
 	for name, oldCfg := range vm.cfgs {
@@ -191,15 +210,23 @@ func (vm *Manager) TransferConn(name string, conn net.Conn) error {
 	return v.AcceptConn(conn)
 }
 
+func (vm *Manager) GetVisitorCfg(name string) (v1.VisitorConfigurer, bool) {
+	vm.mu.RLock()
+	defer vm.mu.RUnlock()
+	cfg, ok := vm.cfgs[name]
+	return cfg, ok
+}
+
 type visitorHelperImpl struct {
-	connectServerFn func() (net.Conn, error)
+	connectServerFn func() (*msg.Conn, error)
 	msgTransporter  transport.MessageTransporter
 	vnetController  *vnet.Controller
 	transferConnFn  func(name string, conn net.Conn) error
 	runID           string
+	udpPacketCodec  string
 }
 
-func (v *visitorHelperImpl) ConnectServer() (net.Conn, error) {
+func (v *visitorHelperImpl) ConnectServer() (*msg.Conn, error) {
 	return v.connectServerFn()
 }
 
@@ -217,4 +244,8 @@ func (v *visitorHelperImpl) VNetController() *vnet.Controller {
 
 func (v *visitorHelperImpl) RunID() string {
 	return v.runID
+}
+
+func (v *visitorHelperImpl) UDPPacketCodec() string {
+	return v.udpPacketCodec
 }

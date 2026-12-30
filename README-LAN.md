@@ -1,6 +1,6 @@
 # FRP LAN · 设备与访问
 
-基于官方 fatedier/frp v0.66.0，在服务端加访问控制。使用专用程序 `lanfrps`，原生 `frps` 并不会开启这些限制。客户端必须用本仓库构建的 `frpc`：登录后由服务端下发隧道列表（`pkg/msg/managed.go`、`client/managed.go`、`server/lan/deliver.go`），官方 frpc 和旧导出包会被拒绝登录。面板内置，不加载外部资源。旧实例、旧端口不归此面板控制。
+基于官方 fatedier/frp v0.73.0，在服务端加访问控制。使用专用程序 `lanfrps`，原生 `frps` 并不会开启这些限制。客户端必须用本仓库构建的 `frpc`：登录后由服务端下发隧道列表（`pkg/msg/managed.go`、`client/managed.go`、`server/lan/deliver.go`），官方 frpc 和旧导出包会被拒绝登录。面板内置，不加载外部资源。旧实例、旧端口不归此面板控制。
 
 ## 多平台导出
 
@@ -14,7 +14,7 @@
 
 ### 构建导出包
 
-准备 Windows x64 的 `bin/frpc.exe`。在仓库根目录交叉编译 `CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/clients/android-arm64 ./cmd/frpc`。进入 android/，使用 JDK 17、Android SDK 35、Gradle 8.7，执行 `gradle testReleaseUnitTest lintRelease assembleRelease`。用同一仓库外签名密钥和 Android SDK apksigner 签署 `app/build/outputs/apk/release/app-release-unsigned.apk` 到 `../bin/FRP-WADB.apk`，执行 `apksigner verify --verbose ../bin/FRP-WADB.apk` 并检查原生库与目标一致。不要提交签名材料。回到仓库根目录运行 `python lancheck/pack_clients.py --build` 编译 macOS/Linux 并打包。`bin/frpc-all.zip` 不含设备凭据，放在 lanfrps 同目录，镜像内为 `/frpc-all.zip`。/api/bundle 运行时把四个配置文件放在 ZIP 最前面并附 Windows 副本；/api/profile 只有四个文件。验证 `lancheck/windows_zip.py` 独立启停、`lancheck/ui.py` 单按钮和 APK Java 导入器读取真实试验 ZIP。
+准备 Windows x64 的 `bin/frpc.exe`。在仓库根目录交叉编译 `CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags=noweb -trimpath -buildvcs=false -ldflags="-s -w" -o bin/clients/android-arm64 ./cmd/frpc`。进入 android/，使用 JDK 17、Android SDK 35、Gradle 8.7，执行 `gradle testReleaseUnitTest lintRelease assembleRelease`。用同一仓库外签名密钥和 Android SDK apksigner 签署 `app/build/outputs/apk/release/app-release-unsigned.apk` 到 `../bin/FRP-WADB.apk`，执行 `apksigner verify --verbose ../bin/FRP-WADB.apk` 并检查原生库与目标一致。不要提交签名材料。回到仓库根目录运行 `python lancheck/pack_clients.py --build` 编译 macOS/Linux 并打包。`bin/frpc-all.zip` 不含设备凭据，放在 lanfrps 同目录，镜像内为 `/frpc-all.zip`。/api/bundle 运行时把四个配置文件放在 ZIP 最前面并附 Windows 副本；/api/profile 只有四个文件。验证 `lancheck/windows_zip.py` 独立启停、`lancheck/ui.py` 单按钮和 APK Java 导入器读取真实试验 ZIP。
 
 ## 本机使用
 
@@ -51,7 +51,7 @@ FRP 接入端口可以共用。两台被控设备都可发布其各自的 127.0.
 go test ./server/... ./client/...
 go vet ./server/... ./cmd/lanfrps
 go build -o bin/lanfrps.exe ./cmd/lanfrps
-go build -o bin/frpc.exe ./cmd/frpc
+go build -tags=noweb -o bin/frpc.exe ./cmd/frpc
 python lancheck/e2e.py <lanfrps绝对路径> <frpc绝对路径>
 # 需要 Playwright、Edge 和已存在的截图输出目录
 python lancheck/ui.py <lanfrps绝对路径> <截图输出目录>

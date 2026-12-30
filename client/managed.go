@@ -26,8 +26,8 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		}
 		b := c.GetBaseConfig()
 		b.Name, b.Type, b.LocalIP, b.LocalPort = p.Name, p.Type, "127.0.0.1", p.Port
-		c.Complete(common.User)
-		if p.Secret == "" || p.Port < 1 {
+		c.Complete()
+		if p.Secret == "" || p.Port < 1 || p.Port > 65535 {
 			return nil, nil, fmt.Errorf("incomplete tunnel %q", p.Name)
 		}
 		if err := validation.ValidateProxyConfigurerForClient(c); err != nil {
@@ -50,7 +50,7 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		b.Name, b.Type = p.Owner+"."+p.Name, p.Type
 		b.ServerUser, b.ServerName, b.SecretKey = p.Owner, p.Name, p.Secret
 		b.BindAddr, b.BindPort = "127.0.0.1", p.Bind
-		c.Complete(common)
+		c.Complete()
 		if p.Owner == "" || p.Secret == "" || p.Bind < 1 || p.Bind > 65535 {
 			return nil, nil, fmt.Errorf("incomplete visitor %q", p.Name)
 		}
