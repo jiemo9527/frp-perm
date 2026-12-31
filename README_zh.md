@@ -1,5 +1,7 @@
 # frp
 
+> 这是上游 frp 的中文说明。部署本仓库的 **frp-perm**，请看[项目首页与截图](README.md)或[使用与运维手册](README-LAN.md)。下文的原版 `frps` 和 `frpc` 不能代替受管版本。
+
 [![Build Status](https://circleci.com/gh/fatedier/frp.svg?style=shield)](https://circleci.com/gh/fatedier/frp)
 [![GitHub release](https://img.shields.io/github/tag/fatedier/frp.svg?label=release)](https://github.com/fatedier/frp/releases)
 [![Go Report Card](https://goreportcard.com/badge/github.com/fatedier/frp)](https://goreportcard.com/report/github.com/fatedier/frp)

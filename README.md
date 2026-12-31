@@ -1,56 +1,141 @@
 # frp-perm
 
-基于 [fatedier/frp v0.73.0](https://github.com/fatedier/frp/tree/v0.73.0) 的独立修改版。保留上游 [Apache 2.0 许可证](LICENSE) 和[上游说明](https://github.com/fatedier/frp/blob/v0.73.0/README.md)。不是上游官方发行版。
+frp-perm 是一个带局域网管理面板的 frp 分支。电脑和手机接入后，你可以在面板上添加服务、修改端口，决定哪台设备能访问哪项服务，不用逐台编辑 `frpc.toml`。
 
-使用 `lanfrps` 和本仓库构建的 `frpc`，由服务端集中控制私有隧道。管理端能访问所有被控端服务；被控端之间默认隔离，可按服务单向授权。支持 Windows、Linux、macOS 及 Android WADB 客户端。
+[快速部署](#快速部署) · [接通第一个服务](#接通第一个服务) · [安卓扫码](#安卓扫码) · [使用与运维手册](README-LAN.md) · [Docker 镜像](https://github.com/jiemo9527/frp-perm/pkgs/container/frp-perm) · [更新记录](CHANGELOG.md)
 
-**[部署、客户端打包、权限模型及测试说明](README-LAN.md)**
+<picture>
+  <source media="(max-width: 600px)" srcset="doc/screenshots/mobile.png">
+  <img src="doc/screenshots/connections.png" width="100%" alt="连接页：家庭存储上的相册和 SSH 共享一个独立 IP，分别使用不同的连接端口">
+</picture>
 
-### Docker · GitHub Packages
+比如，家庭存储上同时运行着相册和 SSH。你可以让工作笔记本访问两者，给外出笔记本只开相册。两台电脑用的是同一个相册地址，但只有工作笔记本能连 SSH。
 
-镜像 `ghcr.io/jiemo9527/frp-perm:latest`（Linux amd64），也可指定 `sha-<完整提交号>`。镜像内含管理面板、服务端、健康检查以及可按平台选择的客户端，不包含设备身份、实例证书或管理员密钥。
+> 截图来自隔离演示环境。设备、端口和流量仅作示例，实际连接请复制自己面板里的地址。
 
-在 Linux 主机上以 root 身份使用 [Compose 示例](docker/compose.yaml)。镜像来自 GitHub Container Registry（GHCR），不是 Docker Hub。将示例中的地址换成自己的局域网地址和网段。数据目录由 `FRP_DATA_DIR` 指定，推荐在宿主机上使用独立的持久化目录：
+## 谁能访问谁
+
+- **管理端**只能从管理网段接入，可以访问其他设备上所有已启用的服务，也能自己提供服务。两台管理端可以互访，不用加规则。
+- **被控端**可以从外网接入。默认不能访问其他设备，需要时按服务单向放行。
+
+**管理端是一台运行 `frpc` 的设备，不是面板管理员。** 登录网页要另用管理密钥。只打开网页，不会让这台电脑获得隧道入口。
+
+- 每台设备有独立的证书、私钥和令牌。丢失一台设备时，只需重置那一台的身份。
+- 每台提供服务的设备拥有独立的 `127.20.x.y` 地址。多台电脑都用 `3389` 提供远程桌面也能分别连接，Windows 可以按不同地址保存凭据。
+- 服务端不为每项业务开放公网端口。TCP、UDP 可以分开用，也可以共用一项规则。HTTP、HTTPS 和 WebSocket 按原样转发。
+
+## 快速部署
+
+准备一台有固定局域网 IPv4 地址的 **Linux x86-64** 主机，安装 Docker 和 Compose 插件。镜像已包含管理面板、服务端和各平台客户端，无需编译。
+
+下面是**全新安装**的例子。以 root 执行，先把 `LAN_IP` 和 `LAN_CIDR` 换成服务器实际的局域网地址和管理网段。已有实例请看[升级与迁移](README-LAN.md#升级与迁移)，不要覆盖原配置。
 
 ```sh
-install -d -m 0700 /root/frp
-cp docker/compose.yaml /root/frp/compose.yaml
-cd /root/frp
-export LAN_IP=10.85.40.10 LAN_CIDR=10.85.40.0/24
-export FRP_DATA_DIR=/root/frp/lan-data
-install -d -m 0700 -o 65532 -g 65532 "$FRP_DATA_DIR"
+(
+set -eu
+umask 077
+mkdir -p /root/frp && cd /root/frp || exit 1
+[ ! -e compose.yaml ] && [ ! -e .env ] && [ ! -e lan-data ] || { echo "目录中已有配置或数据，请勿覆盖"; exit 1; }
+curl -fsSL https://raw.githubusercontent.com/jiemo9527/frp-perm/main/docker/compose.yaml -o compose.yaml
+cat > .env <<'EOF'
+LAN_IP=10.85.40.10
+LAN_CIDR=10.85.40.0/24
+FRP_DATA_DIR=/root/frp/lan-data
+EOF
+mkdir -p lan-data
+chown 65532:65532 lan-data
+chmod 700 lan-data
 docker compose config -q
 docker compose pull
-docker compose up -d
+docker compose up -d --wait
 docker compose ps
+)
 ```
 
-启动前确认宿主机目录存在且可写。上述环境变量应保存在本机 `/root/frp/.env` 中，方便后续重建时复用，不要提交该文件。不指定 `FRP_DATA_DIR` 时沿用旧版示例的 `./data`。将 Compose 文件和数据目录一起备份，备份中含敏感信息。
+1. 等 `frps` 显示 `healthy`。首次启动会在 `lan-data/` 生成证书和管理密钥。
+2. 通过可信渠道取得 `/root/frp/lan-data/ca.crt`，用它验证面板证书。用管理网段内的浏览器打开 `https://10.85.40.10:7500`，地址换成你的 `LAN_IP`。不要直接忽略证书警告。
+3. 在服务器的私密终端查看 `/root/frp/lan-data/admin.key`，把内容粘贴到「管理密钥」，点「进入面板」。不要把这个文件发给客户端。
 
-### 数据与升级
+**异地设备接入**：只按需转发 `6000/TCP`，再到「设置 → 接入地址」填写从外部可达的域名和端口，保存后再导出被控端。面板不会替你设置路由器或防火墙。**不要把管理端口 `7500` 映射到公网。**
 
-宿主机的 `FRP_DATA_DIR` 绑定到容器 `/data`。`admin.key` 是管理员密钥，`policy.json` 包含设备凭据、CA 私钥及授权规则。支持会话持久化的版本还会生成 `admin-sessions.json`。同一版本重建时保留整个目录，切勿只复制管理员密钥。仅支持内存会话的旧镜像重启后需要重新登录。
+## 接通第一个服务
 
-已有实例迁移：先确认当前挂载，停止 `frps`，安全备份并复制完整数据目录（含隐藏文件和权限），更新挂载及备份任务，再执行 `docker compose up -d --no-deps frps`。核对健康状态、挂载、设备和登录后再处理旧目录。不要让两个实例同时写入同一个目录。不要将未初始化的空目录覆盖到原有实例。
+以工作笔记本访问家庭存储的相册为例。先在家庭存储本机确认 `http://127.0.0.1:8080` 能打开，再按以下步骤操作。
 
-管理地址为 `https://<LAN_IP>:7500`，FRP 连接端口为 `6000/tcp`。使用可信渠道获取 `/data/ca.crt` 验证面板证书，再使用 `/data/admin.key` 登录。使用主机网络，不会代为设置防火墙。**不要把 7500 或数据目录暴露到公网。** 管理端使用局域网地址；异地设备请先在面板中设置被控端接入域名和端口。
+### 1. 分别接入两台设备
 
-自行构建：仓库根目录执行 `python3 docker/build.py amd64`，然后 `docker build -t frp-perm:local bin/image-amd64`。安装 Go、Python 3 和 Docker 后运行。仅用生成的专用构建目录，不要用数据目录构建。Windows、macOS、Linux 客户端从源码构建；Android 内置经 SHA-256 校验的签名 APK 1.3.6，源码位于 `android/`，重新签名后需要同步更新 `docker/build.py` 中的校验值。绝不把签名私钥放入仓库或镜像。
+1. 在「连接 → 添加设备」里填备注 `工作笔记本`，勾选「这是管理端，用来连接其他设备」，保存。
+2. 再添加 `家庭存储`，这次不勾选管理端。设备 ID 自动生成，备注可以随时改。
+3. 分别点设备名 →「导出客户端」，选对应平台，下载 ZIP。在各自设备上用**自己的包**启动客户端，等两台都显示在线。
 
-### 本地试用
+| 客户端 | 首次启动 |
+| --- | --- |
+| Windows x64 | 解压后双击 `Windows/启动.cmd`，停止用 `Windows/停止.cmd`。可以单独复制整个 `Windows/` 文件夹。 |
+| Linux x64 / ARM64 / ARMv7 | 保留解压目录结构，在根目录运行 `sh Linux/start.sh`。 |
+| macOS Intel / Apple Silicon | 在解压根目录运行 `sh macOS/启动.command`。 |
+| Android 10+ ARM64 | 安装 `Android/FRP-WADB.apk`，扫码或直接导入该设备的 ZIP。 |
 
-当前源码版本 `0.73.0-perm.5`。`lanfrps` 使用 V1 通信协议与独立设备凭据，不启用 V2。`-tags=noweb` 只排除上游仪表盘，不影响本项目的内置管理面板。
+### 2. 添加相册并打开网页
 
-安装 Go 1.26 或更新版本，在项目根目录运行：
+点「连接 → 添加服务」，提供服务的设备选 **家庭存储**，协议选 `HTTP`，服务名填 `相册`，设备上的端口填 `8080`。连接端口留空，点「保存服务」。
 
-```sh
-go run ./cmd/lanfrps
+<p align="center">
+  <img src="doc/screenshots/export.png" width="43%" alt="导出客户端：选择这台设备使用的平台，下载专属 ZIP">
+  <img src="doc/screenshots/service.png" width="43%" alt="添加服务：家庭存储、HTTP、相册、设备端口 8080，连接端口留空">
+</p>
+
+在**工作笔记本**上打开「连接」页，点「打开网页」，或复制地址到浏览器。示例中的访问路径是：
+
+```text
+工作笔记本浏览器   http://127.20.0.2:23816
+                       ↓ 本机 frpc 监听
+                   lanfrps 转发
+                       ↓ 家庭存储上的 frpc
+家庭存储的相册     http://127.0.0.1:8080
 ```
 
-打开 `http://127.0.0.1:7601`，输入或粘贴本机 `lan-data/admin.key` 中的密钥字符串。首次运行生成独立 CA。完整客户端下载需要按部署文档另外构建 `frpc-all.zip`。仓库不提供任何实例的配置、证书或签名私钥。
+`8080` 是相册本身的端口，`23816` 是示例中分配给访问端的端口。`127.20.0.2` 指向访问设备本机，不是家庭存储的局域网 IP。把这个地址发给没装客户端的电脑，对方打不开。
 
-**安全边界**：服务端受信，能为已接入设备配置本地转发。只连接你信任的服务器。不要开放管理端口到公网。每台设备单独创建身份，勿共享导出包。服务端数据目录含 CA 私钥和所有设备凭据，须严格限制访问。请勿将数据目录、客户端配置或导出文件上传到代码仓库。
+### 3. 只允许外出笔记本看相册
 
-### 相对上游的修改
+把外出笔记本作为**被控端**接入。在「互访权限 → 新增规则」中，来源选「外出笔记本」，目标选「家庭存储 的 相册」，点「确认放行」。如果它暂时离线，下次接入时会收到规则。
 
-新增 `cmd/lanfrps`、`cmd/lanhealth`、`server/lan`、`android`、`lancheck`，修改 `client`、`server` 和 `pkg/msg` 的接入控制与动态配置。上游 `frps` 不提供这里的访问控制；原版 `frpc` 不支持动态下发。上游原版构建示例及配置仅供参考。
+<p align="center"><img src="doc/screenshots/grant.png" width="470" alt="单向授权：外出笔记本只能访问家庭存储的相册服务"></p>
+
+授权只对这个方向、这一项服务生效。要收回访问权，在规则旁点「撤销」。要临时让所有人都不能连接相册，用「更多 → 暂停服务」，恢复后仍用原地址和端口。
+
+## 安卓扫码
+
+1. 在面板为手机单独创建设备。已安装本项目 APK 的手机，直接点设备名 →「导出客户端 → 显示配置二维码」。
+2. 手机打开 **FRP · WADB 1.3.6**，点「扫码导入」，对准这**一张**二维码。核对设备标识和接入地址后点「保存」，再点「启动隧道」。不方便扫码时可选「从 ZIP 文件导入」。
+3. 需要无线调试时，在手机上完成 ADB 配对。面板为手机添加 `TCP` 服务，服务名可填 `wadb`，端口填无线调试的**连接端口**，不是配对端口。在管理端复制「ADB 命令」执行。
+
+扫码在手机本地完成，不要求手机能打开管理面板。启动隧道时仍需能连到服务端。详见[无线调试、后台权限和配置保存](README-LAN.md#安卓无线调试)。
+
+> **二维码和配置包都含设备私钥。** 二维码显示两分钟后自动隐藏，已经拍下的照片仍然有效。泄露后请在设备详情里「重置身份」，再给这台设备重新导入。
+
+## 看连接和排查问题
+
+「历史」顶部是正在使用的连接，下面是已结束的连接。按设备或时间筛选，可以查出谁连过哪个服务、持续多久、传了多少数据。切到「设备在线」查掉线时段，切到「操作」查配置变更。
+
+![历史页：正在连接的两条隧道，以及今天已经结束的连接和双向流量](doc/screenshots/history.png)
+
+- **设备在线，网页打不开**：先在提供服务的设备上检查 `127.0.0.1:端口`，再点面板里的「检测」。[按状态排查](README-LAN.md#按状态排查)
+- **要连远程桌面**：添加 TCP 或 TCP + UDP 服务。点「远程桌面」下载 `.rdp`，默认勾选打印机和剪贴板，不含密码。只在信任的远端启用这些重定向。
+- **手机上看面板**：窄屏自动切换为卡片。桌面端可在「列表」和「卡片」之间切换。
+
+<details>
+<summary>查看桌面卡片和手机浏览器效果</summary>
+
+<p align="center">
+  <img src="doc/screenshots/cards.png" width="61%" alt="桌面卡片视图，按分组展示服务">
+  <img src="doc/screenshots/mobile.png" width="34%" alt="手机浏览器中的连接页，展示相册和 SSH 入口">
+</p>
+
+</details>
+
+## 项目说明
+
+`frp-perm` 基于 [fatedier/frp v0.73.0](https://github.com/fatedier/frp/tree/v0.73.0) 独立修改，沿用 [Apache 2.0 许可证](LICENSE)，不是上游官方发行版。当前核心版本 `0.73.0-perm.5`。请搭配本项目的 `lanfrps` 和 `frpc` 使用，原版客户端不支持面板下发的隧道配置。
+
+[Compose 示例](docker/compose.yaml) · [使用与运维手册](README-LAN.md) · [Android 源码](android/) · [上游原始说明](README-upstream.md)
