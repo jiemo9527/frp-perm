@@ -14,7 +14,7 @@ import (
 	"github.com/fatedier/frp/pkg/util/version"
 )
 
-const androidVersion = "1.3.5"
+const androidVersion = "1.3.6"
 const androidCoreVersion = "0.73.0-perm.5"
 
 // Use an explicit file list rather than copying a platform directory. Never

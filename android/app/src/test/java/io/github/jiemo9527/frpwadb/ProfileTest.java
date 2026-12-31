@@ -2,7 +2,13 @@ package io.github.jiemo9527.frpwadb;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import java.io.*;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.security.interfaces.*;
+import java.security.spec.*;
 import java.util.*;
 import java.util.zip.*;
 public class ProfileTest {
@@ -26,41 +32,41 @@ public class ProfileTest {
   assertEquals(old.ca,next.ca);assertEquals(old.client("127.0.0.1"),next.client("127.0.0.1"));
   assertThrows(IOException.class,()->old.renew(old.key));
  }
- static byte[] packed(byte[]... fields)throws Exception{
-  ByteArrayOutputStream b=new ByteArrayOutputStream();Deflater d=new Deflater(9,true);
-  try(DataOutputStream o=new DataOutputStream(new DeflaterOutputStream(b,d))){for(byte[] f:fields){o.writeShort(f.length);o.write(f);}}return b.toByteArray();
+ static byte[] fixed(BigInteger n,int len){byte[] v=n.toByteArray(),o=new byte[len];int k=Math.min(len,v.length);System.arraycopy(v,v.length-k,o,len-k,k);return o;}
+ static byte[] packed(KeyPair k){ECPoint w=((ECPublicKey)k.getPublic()).getW();byte[] o=new byte[33];o[0]=(byte)(w.getAffineY().testBit(0)?3:2);System.arraycopy(fixed(w.getAffineX(),32),0,o,1,32);return o;}
+ static byte[] sign(KeyPair k,byte[] b)throws Exception{Signature s=Signature.getInstance("SHA256withECDSAinP1363Format");s.initSign(k.getPrivate());s.update(b);return s.sign();}
+ static KeyPair pair()throws Exception{KeyPairGenerator g=KeyPairGenerator.getInstance("EC");g.initialize(new ECGenParameterSpec("secp256r1"));return g.generateKeyPair();}
+ static byte[] identity(String id,String host,KeyPair ca,KeyPair dev)throws Exception{
+  byte[] serial=new byte[16],token=new byte[32],root=Der.point(packed(ca));new Random(id.length()).nextBytes(serial);Arrays.fill(token,(byte)0xab);
+  int kind=id.contains("_")?1:0;byte[] keyId=Der.keyId(root,kind);
+  int from=1767225600,to=from+31536000;ByteArrayOutputStream b=new ByteArrayOutputStream();DataOutputStream o=new DataOutputStream(b);
+  o.writeByte(id.length());o.writeBytes(id);o.writeByte(host.length());o.writeBytes(host);o.writeShort(6000);o.write(token);
+  o.write(fixed(((ECPrivateKey)dev.getPrivate()).getS(),32));o.write(packed(dev));
+  o.write(serial);o.writeInt(from);o.writeInt(to);o.write(sign(ca,Der.tbs(Der.CA,serial,from,to,root,keyId,true)));
+  o.write(serial);o.writeInt(from);o.writeInt(to);o.write(sign(ca,Der.tbs(id,serial,from,to,Der.point(packed(dev)),keyId,false)));
+  o.writeByte(kind);o.write(packed(ca));return b.toByteArray();
  }
  static String code(byte[] b){
-  String a="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";StringBuilder s=new StringBuilder("FRP1:");
+  String a="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";StringBuilder s=new StringBuilder("FRP3:");
   for(int i=0;i<b.length;i+=2){boolean two=i+1<b.length;int n=two?(b[i]&255)<<8|b[i+1]&255:b[i]&255;s.append(a.charAt(n%45)).append(a.charAt(n/45%45));if(two)s.append(a.charAt(n/2025));}
   return s.toString();
  }
- static byte[][] identity(String host){byte[] t=new byte[32];Arrays.fill(t,(byte)0xab);byte[] der=new byte[150];Arrays.fill(der,(byte)7);
-  return new byte[][]{"dev-phone".getBytes(),host.getBytes(),"6000".getBytes(),t,der,der,der};}
+ static X509Certificate x509(String pem)throws Exception{return (X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(pem.getBytes()));}
  @Test public void scannedIdentity()throws Exception{
-  Profile p=Profile.restore(Profile.scan(code(packed(identity("edge.example.org")))).raw);
-  assertEquals("dev-phone",p.id);assertEquals("edge.example.org",p.host);assertEquals(6000,p.port);assertEquals("ab".repeat(32),p.token);
-  assertTrue(p.key.startsWith("-----BEGIN "+"PRIVATE KEY-----\n")&&p.key.endsWith("\n-----END "+"PRIVATE KEY-----\n"));
-  for(String l:p.ca.split("\n"))assertTrue(l.length()<=64);
- }
- static String part(int i,int n,String tag,String body){return "FRP2:"+i+n+tag+body;}
- static String tag(String body)throws Exception{byte[] s=java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes());return Profile.encode45(s[0]&255,s[1]&255);}
- @Test public void partsInAnyOrder()throws Exception{
-  String body=code(packed(identity("edge.example.org"))).substring(5),t=tag(body);int k=body.length()/3;QrCode.Parts p=new QrCode.Parts();
-  assertNull(p.add(part(3,3,t,body.substring(2*k))));assertNull(p.add(part(3,3,t,body.substring(2*k))));assertEquals(1,p.count());
-  assertNull(p.add(part(1,3,t,body.substring(0,k))));assertEquals("edge.example.org",Profile.scan(p.add(part(2,3,t,body.substring(k,2*k)))).host);
- }
- @Test public void partsOfDifferentCodesNeverMix()throws Exception{
-  String a="A".repeat(20),b="B".repeat(20);QrCode.Parts p=new QrCode.Parts();
-  assertNull(p.add(part(1,2,tag(a),"A".repeat(10))));assertNull(p.add(part(2,2,tag(b),"B".repeat(10))));assertEquals(1,p.count());
-  assertEquals("FRP1:"+b,p.add(part(1,2,tag(b),"B".repeat(10))));
-  QrCode.Parts bad=new QrCode.Parts();bad.add(part(1,2,tag(a),"A".repeat(10)));
-  assertThrows(IOException.class,()->bad.add(part(2,2,tag(a),"C".repeat(10))));assertEquals(0,bad.count());
-  for(String s:new String[]{null,"","FRP1:ABC","https://example.org/","FRP2:","FRP2:32ABCX","FRP2:00ABCX"})assertThrows(IOException.class,()->p.add(s));
+  for(int i=0;i<20;i++){
+   KeyPair ca=pair(),dev=pair();String id=i%2==0?"dev-phone":"my_phone";
+   Profile p=Profile.restore(Profile.scan(code(identity(id,"edge.example.org",ca,dev))).raw);
+   assertEquals(id,p.id);assertEquals("edge.example.org",p.host);assertEquals(6000,p.port);assertEquals("ab".repeat(32),p.token);
+   X509Certificate root=x509(p.ca),leaf=x509(p.cert);root.verify(ca.getPublic());leaf.verify(ca.getPublic());
+   assertEquals("CN="+id,leaf.getSubjectX500Principal().getName());assertEquals(0,root.getBasicConstraints());assertEquals(dev.getPublic(),leaf.getPublicKey());
+   byte[] der=Base64.getMimeDecoder().decode(p.key.replaceAll("-----[A-Z ]+-----",""));
+   assertEquals(((ECPrivateKey)dev.getPrivate()).getS(),((ECPrivateKey)KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der))).getS());
+   for(String l:p.ca.split("\n"))assertTrue(l.length()<=64);
+  }
  }
  @Test public void rejectOtherCodes()throws Exception{
-  byte[] good=packed(identity("edge.example.org"));byte[][] six=Arrays.copyOf(identity("edge.example.org"),6);
-  for(String s:new String[]{null,"","https://example.org/","FRP1:","FRP1:a","FRP1:0",code(Arrays.copyOf(good,good.length/2)),code(packed(six)),code(packed(identity("a\"\nb"))),code(packed(new byte[40000]))})
+  KeyPair ca=pair(),dev=pair();byte[] good=identity("dev-phone","edge.example.org",ca,dev),bad=good.clone();bad[bad.length-33]=9;
+  for(String s:new String[]{null,"","https://example.org/","FRP1:ABC","FRP2:14ABC","FRP3:","FRP3:a","FRP3:0",code(Arrays.copyOf(good,good.length/2)),code(Arrays.copyOf(good,good.length+2)),code(bad),code(identity("dev-phone","a\"\nb",ca,dev))})
    assertNotNull(s,assertThrows(IOException.class,()->Profile.scan(s)).getMessage());
  }
  @Test public void chineseServiceNames(){

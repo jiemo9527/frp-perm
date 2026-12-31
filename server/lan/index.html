@@ -1253,8 +1253,8 @@
           </fieldset>
           <button type="button" id="qrShow">显示配置二维码</button><div id="qrResult" aria-live="polite"></div>`, "下载 ZIP");
         const qr=$("qrShow"), panel=$("qrResult");
-        let hide, turn;
-        const conceal=()=>{clearTimeout(hide);clearInterval(turn);panel.replaceChildren();qr.textContent="显示配置二维码"};
+        let hide;
+        const conceal=()=>{clearTimeout(hide);panel.replaceChildren();qr.textContent="显示配置二维码"};
         dialog.addEventListener("close",conceal,{once:true});
         qr.onclick=async()=>{
           if(panel.querySelector("img"))return conceal();
@@ -1263,9 +1263,8 @@
             const data=await (await api("qr",{ID:id})).json();
             if(!dialog.open||action!==req)return;
             const img=document.createElement("img"), hint=document.createElement("p");
-            img.alt="设备配置二维码";img.src=data.Images[0];
-            let shown=0;clearInterval(turn);turn=setInterval(()=>{img.src=data.Images[shown=(shown+1)%data.Images.length]},500);
-            hint.textContent="在安卓客户端里点「扫码导入」，手机离屏幕约 20 厘米对准。二维码会自动轮换，保持不动直到读完。手机在任何网络都可以。码里有这台设备的私钥，不要截图或转发；万一泄露，重置身份即可作废。2 分钟后自动隐藏。";
+            img.alt="设备配置二维码";img.src=data.Image;
+            hint.textContent="在安卓客户端里点「扫码导入」，手机离屏幕约 20 厘米对准，保持不动。需要 APP 1.3.6 或更新版本。手机在任何网络都可以。码里有这台设备的私钥，不要截图或转发；万一泄露，重置身份即可作废。2 分钟后自动隐藏。";
             panel.replaceChildren(img,hint);qr.textContent="隐藏二维码";
             clearTimeout(hide);hide=setTimeout(conceal,120000);
           }catch(err){panel.textContent=err.message}finally{qr.disabled=false}

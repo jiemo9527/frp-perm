@@ -19,8 +19,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
  private SurfaceView view;private FrameLayout box;private TextView hint;
  private HandlerThread thread;private Handler worker;private Session session;
  private boolean surface,resumed,asked;private volatile boolean done;
- private final QrCode.Parts parts=new QrCode.Parts();
- private final Runnable slow=()->{if(parts.count()==0)hint.setText("还没读到。手机离远一点，或点一下画面重新对焦");};
+ private final Runnable slow=()->hint.setText("还没读到。手机离远一点，或点一下画面重新对焦");
  // Each opening owns its camera. A slow one that outlives stop() can then never touch its successor.
  private static final class Session {
   private Camera camera;private volatile boolean closed;
@@ -116,10 +115,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
   view.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w*k),Math.round(h*k),Gravity.CENTER));
  }
  private void found(String text){
-  try{
-   String whole=parts.add(text);
-   if(whole==null){final String m="已读取 "+parts.count()+"/"+parts.total()+"，继续对准";runOnUiThread(()->hint.setText(m));return;}
-   put(Profile.scan(whole));done=true;runOnUiThread(()->{setResult(RESULT_OK);finish();});}
+  try{put(Profile.scan(text));done=true;runOnUiThread(()->{setResult(RESULT_OK);finish();});}
   catch(Exception e){final String m=e.getMessage();runOnUiThread(()->hint.setText(m==null?"二维码无法识别，请重新显示":m));}
  }
 }

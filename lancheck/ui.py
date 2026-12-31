@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
 
         open_detail('desktop');assert detail.get_by_role('button',name='导出客户端',exact=True).count()==1,'expected a single export action'
         act('desktop','profile');assert page.locator('#save').is_disabled();page.keyboard.press('Escape');assert not editor.is_visible() and detail.is_visible()
-        act('desktop','profile');click('显示配置二维码');page.locator('#qrResult img').wait_for();first=page.locator('#qrResult img').get_attribute('src');page.wait_for_timeout(700);assert page.locator('#qrResult img').get_attribute('src')!=first;assert '私钥' in page.locator('#qrResult').inner_text() and page.locator('#save').is_disabled();click('隐藏二维码');assert not page.locator('#qrResult img').count()
+        act('desktop','profile');click('显示配置二维码');page.locator('#qrResult img').wait_for();assert page.locator('#qrResult img').count()==1;assert '私钥' in page.locator('#qrResult').inner_text() and page.locator('#save').is_disabled();click('隐藏二维码');assert not page.locator('#qrResult img').count()
         page.get_by_label('Windows x64',exact=True).check();page.get_by_label('Android APK',exact=True).check()
         with page.expect_download(timeout=20000) as got:click('下载 ZIP')
         assert re.fullmatch(r'desktop_[0-9]{8}_[0-9]{6}\.zip',got.value.suggested_filename),got.value.suggested_filename

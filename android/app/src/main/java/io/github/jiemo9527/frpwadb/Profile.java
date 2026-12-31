@@ -39,7 +39,6 @@ final class Profile {
   return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
  }
  private static final String B45="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
- static String encode45(int a,int b){int n=a<<8|b;return ""+B45.charAt(n%45)+B45.charAt(n/45%45)+B45.charAt(n/2025);}
  private static byte[] decode45(String s)throws IOException{
   ByteArrayOutputStream out=new ByteArrayOutputStream();
   for(int i=0;i<s.length();i+=3){
@@ -52,19 +51,23 @@ final class Profile {
  private static String armor(String kind,byte[] der){
   return "-----BEGIN "+kind+"-----\n"+Base64.getMimeEncoder(64,new byte[]{'\n'}).encodeToString(der)+"\n-----END "+kind+"-----\n";
  }
+ private static byte[] take(DataInputStream in,int n)throws IOException{byte[] b=new byte[n];in.readFully(b);return b;}
+ private static long stamp(DataInputStream in)throws IOException{return in.readInt()&0xffffffffL;}
  // The panel's QR code holds the whole identity, see identityCode in server/lan/qr.go.
  static Profile scan(String code)throws Exception{
-  if(code==null||!code.startsWith("FRP1:"))throw new IOException("这不是面板的配置二维码");
-  byte[][] f=new byte[7][];
-  Inflater z=new Inflater(true);
-  try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(limit(new InflaterInputStream(new ByteArrayInputStream(decode45(code.substring(5))),z),16384)))){
-   for(int i=0;i<f.length;i++){f[i]=new byte[in.readUnsignedShort()];in.readFully(f[i]);}
-   require(in.read()==-1);
-  }catch(EOFException|ZipException e){throw new IOException("二维码内容不完整，请在面板重新显示");}finally{z.end();}
-  StringBuilder token=new StringBuilder();for(byte b:f[3])token.append(String.format(Locale.ROOT,"%02x",b));
+  if(code==null||!code.startsWith("FRP3:"))throw new IOException("这不是面板的配置二维码，或面板与 APP 版本不一致");
   JSONObject o=new JSONObject();
-  o.put("id",text(f[0])).put("host",text(f[1])).put("port",text(f[2])).put("token",token.toString());
-  o.put("ca",armor("CERTIFICATE",f[4])).put("cert",armor("CERTIFICATE",f[5])).put("key",armor("PRIVATE KEY",f[6]));
+  try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(decode45(code.substring(5))))){
+   String id=text(take(in,in.readUnsignedByte())),host=text(take(in,in.readUnsignedByte()));int port=in.readUnsignedShort();
+   StringBuilder token=new StringBuilder();for(byte b:take(in,32))token.append(String.format(Locale.ROOT,"%02x",b));
+   byte[] d=take(in,32),own=Der.point(take(in,33));
+   byte[] s1=take(in,16);long f1=stamp(in),t1=stamp(in);byte[] g1=take(in,64);
+   byte[] s2=take(in,16);long f2=stamp(in),t2=stamp(in);byte[] g2=take(in,64);
+   int kind=in.readUnsignedByte();byte[] root=Der.point(take(in,33)),keyId=Der.keyId(root,kind);require(in.read()==-1);
+   o.put("id",id).put("host",host).put("port",port).put("token",token.toString());
+   o.put("ca",armor("CERTIFICATE",Der.cert(Der.tbs(Der.CA,s1,f1,t1,root,keyId,true),g1)));
+   o.put("cert",armor("CERTIFICATE",Der.cert(Der.tbs(id,s2,f2,t2,own,keyId,false),g2))).put("key",armor("PRIVATE KEY",Der.key(d,own)));
+  }catch(EOFException e){throw new IOException("二维码内容不完整，请在面板重新显示");}
   return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
  }
  Profile renew(String leaf)throws Exception{

@@ -2,17 +2,22 @@ package lan
 
 import (
 	"bytes"
-	"compress/flate"
-	"encoding/binary"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
-	"fmt"
-	"io"
+	"math/big"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBase45(t *testing.T) {
@@ -49,47 +54,82 @@ func TestIdentityCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range []Edit{{Op: "add", ID: "phone"}, {Op: "add", ID: "off"}, {Op: "disable", ID: "off"}, {Op: "settings", Endpoint: "edge.example.org", Port: 10443}} {
+	for _, e := range []Edit{{Op: "add", ID: "phone"}, {Op: "add", ID: "my_phone"}, {Op: "add", ID: "off"}, {Op: "disable", ID: "off"}, {Op: "settings", Endpoint: "edge.example.org", Port: 10443}} {
 		if err := g.Apply(e); err != nil {
 			t.Fatal(e.Op, err)
 		}
 	}
 	rt := runtimeInfo{DefaultHost: "10.85.40.10", DefaultPort: 6000}
 	code, err := g.identityCode("phone", rt)
-	if err != nil || !strings.HasPrefix(code, qrPrefix) || len(code) > 1500 {
+	if err != nil || !strings.HasPrefix(code, qrPrefix) || len(code) > 520 {
 		t.Fatal(len(code), err)
 	}
-	parts, joined := identityParts(code), ""
-	for i, p := range parts {
-		if len(p) > partSize+10 || p[:7] != fmt.Sprintf("FRP2:%d%d", i+1, len(parts)) || p[7:10] != parts[0][7:10] {
-			t.Fatal("part", i, len(p))
+	raw := decode45(t, code[len(qrPrefix):])
+	token, _ := hex.DecodeString(g.st.Devices["phone"].Token)
+	want := append([]byte("\x05phone\x10edge.example.org\x28\xcb"), token...)
+	if !bytes.HasPrefix(raw, want) || len(raw) != len(want)+32+33+2*(16+8+64)+1+33 {
+		t.Fatal("layout", len(raw))
+	}
+	// Serials and signatures vary in length. identityCode compares every rebuild.
+	for range 200 {
+		if err := g.Apply(Edit{Op: "resetidentity", ID: "my_phone"}); err != nil {
+			t.Fatal(err)
 		}
-		joined += p[10:]
-	}
-	if len(parts) < 2 || len(parts) > 9 || qrPrefix+joined != code {
-		t.Fatal("parts do not add up", len(parts))
-	}
-	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(decode45(t, code[len(qrPrefix):]))))
-	if err != nil {
-		t.Fatal(err)
+		if _, err := g.identityCode("my_phone", rt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d := g.st.Devices["phone"]
-	der := func(s string) string { b, _ := pem.Decode([]byte(s)); return string(b.Bytes) }
-	token, _ := hex.DecodeString(d.Token)
-	for _, want := range []string{"phone", "edge.example.org", "10443", string(token), der(g.st.CA), der(d.Cert), der(d.Private)} {
-		n := int(binary.BigEndian.Uint16(raw))
-		if string(raw[2:2+n]) != want {
-			t.Fatal("field mismatch")
-		}
-		raw = raw[2+n:]
-	}
-	if len(raw) != 0 {
-		t.Fatal("trailing data")
-	}
-	for _, id := range []string{"off", "none"} {
+	d.Cert = g.st.Devices["my_phone"].Cert
+	g.st.Devices["phone"] = d
+	for _, id := range []string{"phone", "off", "none"} {
 		if _, err := g.identityCode(id, rt); err == nil {
 			t.Fatal(id)
 		}
+	}
+}
+
+// Hubs set up with an older Go have a CA whose key ID is a SHA-1.
+func TestIdentityCodeOlderCA(t *testing.T) {
+	dir := t.TempDir()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	point, err := k.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sha1.Sum(point)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(77), Subject: pkix.Name{CommonName: "FRP device CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(5, 0, 0), BasicConstraintsValid: true, IsCA: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, SubjectKeyId: id[:]}
+	cert, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := func(kind string, b []byte) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: b}))
+	}
+	raw, _ := json.Marshal(map[string]any{"Devices": map[string]any{}, "CA": text("CERTIFICATE", cert), "CAKey": text("PRIVATE KEY", key)})
+	if err := os.WriteFile(filepath.Join(dir, "policy.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Open(dir, "10.85.40.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Apply(Edit{Op: "add", ID: "phone"}); err != nil {
+		t.Fatal(err)
+	}
+	code, err := g.identityCode("phone", runtimeInfo{DefaultHost: "10.85.40.10", DefaultPort: 6000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := decode45(t, code[len(qrPrefix):]); b[len(b)-34] != 1 {
+		t.Fatal("key ID kind")
 	}
 }
 
