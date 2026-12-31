@@ -11,7 +11,7 @@ import (
 
 func isManaged(c *v1.ClientCommonConfig) bool { return c.Metadatas[msg.MetaManaged] == "1" }
 
-// managedConfigs only builds private tunnels on loopback. The server picks ports, never addresses.
+// managedConfigs only builds private tunnels on loopback. Each visitor has one dedicated loopback address.
 func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.ProxyConfigurer, []v1.VisitorConfigurer, error) {
 	proxies := make([]v1.ProxyConfigurer, 0, len(m.Publish))
 	seen := make(map[string]bool)
@@ -60,7 +60,10 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 		b := c.GetBaseConfig()
 		b.Name, b.Type = p.Owner+"."+p.Name, p.Type
 		b.ServerUser, b.ServerName, b.SecretKey = p.Owner, p.Name, p.Secret
-		b.BindAddr, b.BindPort = "127.0.0.1", p.Bind
+		if !msg.ValidLoopback(p.Loopback) || p.LocalPort != p.Bind {
+			return nil, nil, fmt.Errorf("invalid independent service address")
+		}
+		b.BindAddr, b.BindPort = p.Loopback, p.Bind
 		c.Complete()
 		if p.Owner == "" || p.Secret == "" || p.Bind < 1 || p.Bind > 65535 {
 			return nil, nil, fmt.Errorf("incomplete visitor %q", p.Name)
@@ -69,6 +72,7 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 			return nil, nil, err
 		}
 		visitors = append(visitors, c)
+
 	}
 	return proxies, visitors, nil
 }
@@ -80,6 +84,10 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 		return
 	}
 	in := m.(*msg.ManagedConfig)
+	if in.Probe != nil {
+		ctl.handleManagedProbe(in)
+		return
+	}
 	ctl.managed.mu.Lock()
 	defer ctl.managed.mu.Unlock()
 	s := &managedSnapshot{base: msg.ManagedReport{Revision: in.Revision}}
@@ -101,8 +109,9 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 		list = append(list, "none")
 	}
 	ctl.xl.Infof("managed publish: %s", strings.Join(list, " "))
-	for _, v := range in.Visit {
-		ctl.xl.Infof("managed visit: 127.0.0.1:%d -> %s.%s", v.Bind, v.Owner, v.Name)
+	for _, cfg := range visitors {
+		v := cfg.GetBaseConfig()
+		ctl.xl.Infof("managed visit: %s:%d -> %s.%s", v.BindAddr, v.BindPort, v.ServerUser, v.ServerName)
 	}
 	ctl.vm.UpdateAll(visitors)
 	ctl.pm.UpdateAll(proxies)

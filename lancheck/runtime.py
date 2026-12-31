@@ -40,7 +40,7 @@ def test(server,client):
         spawn(root,server,'-admin',f'127.0.0.1:{admin}','-port',str(hub),'-data',folder)
         wait(lambda:api('state'),'server startup')
         for name in ['home','phone']:api('edit',Op='add',ID=name,LAN=name=='home')
-        block=stack.enter_context(socket.socket());block.bind(('127.0.0.1',bind));block.listen()
+        access=device('phone')['Loopback'];block=stack.enter_context(socket.socket());block.bind((access,bind));block.listen()
         api('edit',Op='service',ID='phone',Service='app',Port=local,Bind=bind,Protocol='tcp+udp')
         phone=install('phone','phone');home=install('home','home')
         wait(lambda:info('phone')['Sync']=='synced' and status()=='unreachable','unreachable TCP target')
@@ -50,11 +50,11 @@ def test(server,client):
         print('ACK, unreachable TCP, UDP registration, bind conflict OK',flush=True)
         block.close();srv=stack.enter_context(socketserver.ThreadingTCPServer(('127.0.0.1',local),ResetAwareEcho));srv.daemon_threads=True
         threading.Thread(target=srv.serve_forever,daemon=True).start();stack.callback(srv.shutdown)
-        wait(lambda:info('home')['Sync']=='synced' and status()=='ok' and echo(bind),'recovery without restart',45)
+        wait(lambda:info('home')['Sync']=='synced' and status()=='ok' and echo(bind,access),'recovery without restart',45)
         assert info('home')['Revision']==info('home')['Ack'] and info('home')['IP']=='127.0.0.1'
-        clone=install('home','copy');wait(lambda:info('home')['DuplicateAt']>0,'duplicate not recorded');assert clone.wait(10)!=0 and home.poll() is None and echo(bind)
+        clone=install('home','copy');wait(lambda:info('home')['DuplicateAt']>0,'duplicate not recorded');assert clone.wait(10)!=0 and home.poll() is None and echo(bind,access)
         print('automatic retry, live recovery, duplicate refused OK',flush=True)
-        with socket.create_connection(('127.0.0.1',bind),timeout=5) as conn:
+        with socket.create_connection((access,bind),timeout=5) as conn:
             conn.sendall(b'x'*4096)
             with conn.makefile('rb') as response:assert response.read(4096)==b'x'*4096
             wait(lambda:info('home')['Active']>=1 and info('phone')['TotalDown']>=4096 and info('home')['TodayUp']>=4096,'traffic')
@@ -66,6 +66,6 @@ def test(server,client):
         wait(lambda:not device('phone')['Online'],'disconnect')
         api('edit',Op='resetidentity',ID='phone');assert device('phone')['Services'][0]['Bind']==bind
         old=spawn(root/'phone',client,'-c','frpc.toml');assert old.wait(12)!=0
-        install('phone','fresh');wait(lambda:status()=='ok' and echo(bind),'reissued profile')
+        install('phone','fresh');wait(lambda:status()=='ok' and echo(bind,access),'reissued profile')
         print('traffic, active streams, kick, revoked identity denied, reissue restored OK')
 if __name__=='__main__':test(*[str(Path(v).resolve()) for v in sys.argv[1:]])

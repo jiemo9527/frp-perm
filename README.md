@@ -35,11 +35,11 @@ docker compose ps
 
 管理地址为 `https://<LAN_IP>:7500`，FRP 连接端口为 `6000/tcp`。使用可信渠道获取 `/data/ca.crt` 验证面板证书，再使用 `/data/admin.key` 登录。使用主机网络，不会代为设置防火墙。**不要把 7500 或数据目录暴露到公网。** 管理端使用局域网地址；异地设备请先在面板中设置被控端接入域名和端口。
 
-自行构建：仓库根目录执行 `python3 docker/build.py amd64`，然后 `docker build -t frp-perm:local bin/image-amd64`。安装 Go、Python 3 和 Docker 后运行。仅用生成的专用构建目录，不要用数据目录构建。Windows、macOS、Linux 客户端从源码构建；Android 内置经 SHA-256 校验的签名 APK 1.3.0，源码位于 `android/`，重新签名后需要同步更新 `docker/build.py` 中的校验值。绝不把签名私钥放入仓库或镜像。
+自行构建：仓库根目录执行 `python3 docker/build.py amd64`，然后 `docker build -t frp-perm:local bin/image-amd64`。安装 Go、Python 3 和 Docker 后运行。仅用生成的专用构建目录，不要用数据目录构建。Windows、macOS、Linux 客户端从源码构建；Android 内置经 SHA-256 校验的签名 APK 1.3.4，源码位于 `android/`，重新签名后需要同步更新 `docker/build.py` 中的校验值。绝不把签名私钥放入仓库或镜像。
 
 ### 本地试用
 
-当前源码版本 `0.73.0-perm.2`。`lanfrps` 使用 V1 通信协议与独立设备凭据，不启用 V2。`-tags=noweb` 只排除上游仪表盘，不影响本项目的内置管理面板。
+当前源码版本 `0.73.0-perm.5`。`lanfrps` 使用 V1 通信协议与独立设备凭据，不启用 V2。`-tags=noweb` 只排除上游仪表盘，不影响本项目的内置管理面板。
 
 安装 Go 1.26 或更新版本，在项目根目录运行：
 

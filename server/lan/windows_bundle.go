@@ -45,7 +45,7 @@ func downloadName(label, id string, now time.Time) string {
 }
 
 // Stream pre-compressed, immutable files outside the policy lock. No device material is cached.
-func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picked platforms) error {
+func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picked platforms, record func()) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -105,6 +105,8 @@ func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picke
 			}
 		}
 	}
+	// The private key leaves first. An aborted download must still be on record.
+	record()
 	setDownloadHeader(w, id, label)
 	dst := zip.NewWriter(w)
 	for _, src := range [][]*zip.File{cfg.File, payload.File} {

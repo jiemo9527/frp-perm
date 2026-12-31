@@ -3,6 +3,7 @@ package lan
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/fatedier/frp/pkg/util/version"
 )
 
 //go:embed index.html
@@ -45,10 +49,15 @@ func (g *Gate) view(info runtimeInfo) []byte {
 		Port, Bind             int
 		Status                 string
 		Channels               map[string]string
+		Loopback               string
+		LocalPort              int
+		Paused                 bool
 	}
 	type device struct {
-		ID, Label                     string
+		ID, Label, Loopback           string
 		LAN, Disabled, Online, Custom bool
+		Group                         string
+		Favorite                      bool
 		Services                      []service
 		Info                          deviceInfo
 	}
@@ -59,15 +68,22 @@ func (g *Gate) view(info runtimeInfo) []byte {
 	}
 	for _, id := range slices.Sorted(maps.Keys(g.st.Devices)) {
 		d := g.st.Devices[id]
-		v := device{id, d.Label, d.LAN, d.Disabled, live[id] && !d.Disabled, d.Custom != nil, []service{}, g.infoLocked(id, d, live[id] && !d.Disabled)}
+		v := device{id, d.Label, d.Loopback, d.LAN, d.Disabled, live[id] && !d.Disabled, d.Custom != nil, d.Group, d.Favorite, []service{}, g.infoLocked(id, d, live[id] && !d.Disabled)}
 		for _, name := range slices.Sorted(maps.Keys(d.Services)) {
 			s := d.Services[name]
 			status, channels := serviceInfo(v.Info, name, s, d.Disabled)
-			v.Services = append(v.Services, service{name, s.protocol(), s.tunnel(), s.Port, s.Bind, status, channels})
+			if s.Paused {
+				status = "paused"
+				channels = map[string]string{}
+			}
+			v.Services = append(v.Services, service{name, s.protocol(), s.tunnel(), s.Port, s.Bind, status, channels, d.Loopback, s.Bind, s.Paused})
 		}
 		devices = append(devices, v)
 	}
-	b, _ := json.Marshal(map[string]any{"Runtime": info, "Endpoint": g.st.Endpoint, "EndpointPort": g.st.EndpointPort, "Devices": devices, "Rules": append([]Rule{}, g.st.Rules...), "LAN": strings.Join(g.networksLocked(), ", "), "Networks": g.networksLocked(), "Streams": len(g.streams)})
+	b, _ := json.Marshal(map[string]any{
+		"Version": version.Full(), "ClientVersion": version.Full(), "AndroidVersion": androidVersion, "AndroidCoreVersion": androidCoreVersion,
+		"Pool": g.st.Pool, "MinPort": g.st.MinPort, "MaxPort": g.st.MaxPort,
+		"Runtime": info, "Endpoint": g.st.Endpoint, "EndpointPort": g.st.EndpointPort, "Devices": devices, "Rules": append([]Rule{}, g.st.Rules...), "LAN": strings.Join(g.networksLocked(), ", "), "Networks": g.networksLocked(), "Streams": len(g.streams)})
 	return b
 }
 func (g *Gate) profile(id, addr string, port int) ([]byte, error) {
@@ -139,17 +155,12 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 			w.Write(page)
 			return
 		}
-		if r.URL.Path == "/receive" || r.URL.Path == "/api/redeem" || r.URL.Path == "/api/pair" {
-			if r.TLS == nil {
-				http.Error(w, "扫码领取仅支持 HTTPS", 403)
-				return
-			}
-			if r.URL.Path != "/api/pair" {
-				g.receive(w, r, addr, port)
-				return
-			}
-		}
 		if !auth.authorize(w, r, key) {
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/history" {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(g.historyView())
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/api/state" {
@@ -164,6 +175,7 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 		var e struct {
 			Edit
 			Platforms []string
+			Platform  string
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
@@ -174,8 +186,30 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 		e.runtime = runtimeInfo{host, addr, port}
 		e.source = r.RemoteAddr
 		switch r.URL.Path {
-		case "/api/pair":
-			g.sendQR(w, host, e.ID)
+		case "/api/program":
+			if _, ok := programs[e.Platform]; !ok {
+				http.Error(w, "请选择有效平台", 400)
+				return
+			}
+			if err := downloadProgram(w, e.Platform); err != nil {
+				http.Error(w, "客户端更新包不可用", 503)
+				return
+			}
+			g.recordEvent("export", eventIP(r.RemoteAddr), e.Platform, "下载纯程序更新包")
+			return
+		case "/api/probe":
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			result, err := g.Probe(ctx, e.From, e.ID, e.Service)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(result)
+			return
+		case "/api/qr":
+			g.sendQR(w, e.ID, e.runtime, eventIP(r.RemoteAddr))
 			return
 		case "/api/config":
 			data, err := g.config(e.ID, e.runtime)
@@ -186,10 +220,14 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(data)
 		case "/api/edit":
+			if e.Op == "add" && e.ID == "" {
+				e.ID = "dev-" + randomSecret()[:12]
+			}
 			if err := g.Apply(e.Edit); err != nil {
 				http.Error(w, err.Error(), 400)
 				return
 			}
+			g.recordEdit(e.Edit)
 			w.WriteHeader(204)
 		case "/api/profile", "/api/bundle":
 			picked, valid := selectedPlatforms(e.Platforms)
@@ -203,12 +241,14 @@ func (g *Gate) Handler(host, key, addr string, port int) http.Handler {
 				return
 			}
 			if r.URL.Path != "/api/profile" {
-				if err := clientBundle(w, e.ID, label, data, picked); err != nil {
+				record := func() { g.recordEvent("export", eventIP(r.RemoteAddr), e.ID, "导出完整客户端包") }
+				if err := clientBundle(w, e.ID, label, data, picked, record); err != nil {
 					http.Error(w, "多平台客户端包不可用，请检查服务端安装", 503)
 				}
 				return
 			}
 			w.Header().Set("Content-Type", "application/zip")
+			g.recordEvent("export", eventIP(r.RemoteAddr), e.ID, "仅导出配置")
 			setDownloadHeader(w, e.ID, label)
 			w.Write(data)
 		default:

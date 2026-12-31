@@ -149,6 +149,13 @@ func (g *Gate) openTrafficLocked(c *stream, r Rule) {
 	c.stats.visitor, c.stats.owner, c.stats.since = attach(r.From), attach(owner), now.Unix()
 }
 func (g *Gate) closeTrafficLocked(c *stream) {
+	s := &c.stats
+	r, ok := s.visitor.active[c]
+	if !ok {
+		return
+	}
+	now := time.Now().Unix()
+	g.recordConnection(event{At: now, Kind: "connection", Source: r.From, Target: r.Target, Duration: max(0, now-s.since), Up: s.up.Load(), Down: s.down.Load()})
 	delete(c.stats.visitor.active, c)
 	delete(c.stats.owner.active, c)
 }
@@ -185,6 +192,7 @@ func (g *Gate) sampleTrafficLocked(now time.Time) {
 	}
 	if now.Sub(g.trafficSaved) >= 30*time.Second {
 		g.saveTrafficLocked(now)
+		g.collectHistory(now)
 	}
 }
 func (g *Gate) flushTrafficLocked() { g.saveTrafficLocked(time.Now()) }

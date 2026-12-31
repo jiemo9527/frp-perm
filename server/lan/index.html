@@ -1,817 +1,252 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>FRP · 设备与访问</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FRP 管理</title>
   <style>
-    * {
-      box-sizing: border-box;
+    *{box-sizing:border-box}
+    [hidden]{display:none!important}
+    :root{--ink:#17292b;--sub:#566a6c;--line:#dfe6e5;--edge:#c9d5d3;--bg:#f4f6f6;--accent:#0b6b5d;--soft:#e3f0ed;--bad:#a63a28;--warn:#86550a;--mono:Consolas,ui-monospace,monospace}
+    body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+    h1,h2,h3,h4,p{margin:0}h1{font-size:20px}h2{font-size:16px}h3{font-size:15px}h4{font-size:14px}
+    p,small,.sub{color:var(--sub)}small{font-size:12.5px}p{font-size:13px}
+    code,.mono{font-family:var(--mono);overflow-wrap:anywhere}
+    button,input,select{font:inherit;color:inherit;background:#fff;border:1px solid var(--edge);border-radius:7px;padding:6px 13px}
+    button{font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+    button:hover{background:#eef4f3}button:disabled{opacity:.5;cursor:not-allowed}
+    button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{background:#08564b}
+    button.quiet{border-color:transparent;background:none;color:var(--accent);padding-inline:9px}button.quiet:hover{background:#eaf2f0}
+    button.danger{color:var(--bad)}button.primary.risk{background:var(--bad);border-color:var(--bad);color:#fff}
+    :focus-visible{outline:3px solid #2f9d92;outline-offset:2px}
+    .row,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.bar{justify-content:space-between}.grow{flex:1}
+    .err{color:var(--bad)}.err:empty{display:none}
+    .box{background:#fff;border:1px solid var(--line);border-radius:10px}
+    .dot{width:9px;height:9px;border-radius:50%;background:#a5b2b3;display:inline-block;flex:none}
+    .dot.good{background:#15976f}.dot.warn{background:#d08a16}.dot.bad{background:#cf4a33}
+    .good{color:var(--accent)}.warn{color:var(--warn)}.bad{color:var(--bad)}.dot{color:inherit}
+    .empty{padding:34px 20px;text-align:center}.empty p{margin:4px 0 12px}
+
+    /* Shell */
+    #shell.on{display:grid;grid-template-columns:192px minmax(0,1fr);min-height:100vh}
+    #side{background:#fff;border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+    #side>b{font-size:17px;padding:0 11px 18px}
+    [role=tablist]{display:flex;flex-direction:column;gap:3px}
+    [role=tab]{border:0;background:none;text-align:left;padding:9px 11px;color:#3c5053;font-size:14px;font-weight:400}
+    [role=tab][aria-selected=true]{background:var(--soft);color:var(--accent);font-weight:600}
+    #side footer{margin-top:auto;display:flex;gap:4px}
+    main{padding:22px 28px 40px;max-width:1300px;width:100%}
+    .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.head h1{margin-right:4px}
+    #stale{color:var(--bad)}#stale:not(:empty){margin-bottom:12px}
+
+    /* Login */
+    #login{width:min(400px,calc(100vw - 28px));margin:11vh auto 0;padding:26px}
+    #login p{margin:4px 0 16px}#login .secretRow{display:flex;gap:8px;margin:5px 0 14px}
+    #login input{flex:1;min-width:0}#login [type=submit]{width:100%;padding:10px}#secret::-ms-reveal{display:none}
+    #login #error{margin-top:10px}
+
+    /* Toolbar */
+    .tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:14px}
+    .tools input[type=search]{flex:0 1 270px;min-width:0}
+    .tools label{color:var(--sub);font-size:13px}
+    .seg{display:inline-flex;border:1px solid var(--edge);border-radius:7px;overflow:hidden;background:#fff}
+    .seg button{border:0;border-radius:0;font-weight:400;outline-offset:-3px}.seg button[aria-pressed=true]{background:var(--soft);color:var(--accent);font-weight:600}
+    #filterRow{padding:10px 12px;background:#eaf0ef;border-radius:8px}
+
+    /* Devices and their services. List and cards share one structure. */
+    .sec{margin:22px 0 9px;display:flex;align-items:baseline;gap:9px}.sec:first-child{margin-top:0}.sec small{font-weight:400}
+    .who{min-width:0}.who h3{display:flex;align-items:center;gap:9px;min-width:0}
+    .who h3 button{border:0;background:none;padding:2px 0;font-size:15px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+    .who h3 button:hover{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+    .who small{display:block;padding-left:18px;overflow-wrap:anywhere}
+    .svc .what small{display:block}.svc .what b{overflow-wrap:anywhere}
+    .copyAddr{display:flex;align-items:center;justify-content:space-between;gap:10px;font:600 14px/1.5 var(--mono);width:100%;padding:6px 11px;background:#f7faf9;min-width:0}
+    .copyAddr svg{pointer-events:none;flex:none;color:var(--sub)}
+    .state{font-size:13px;min-width:0;overflow-wrap:anywhere}.state small{display:block}
+    .ops{display:flex;align-items:center;gap:6px;justify-content:flex-end}
+    .probeResult{grid-column:1/-1;font-size:12.5px;background:#f1f5f4;border-radius:6px;padding:5px 10px;overflow-wrap:anywhere}.probeResult:empty{display:none}
+    .none{display:flex;align-items:center;gap:12px;justify-content:space-between;color:var(--sub);font-size:13px}
+    .colhead{display:none}
+    .list .group{background:#fff;border:1px solid var(--line);border-radius:10px}
+    .list .colhead,.list .dev{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr);column-gap:16px;padding:0 18px}
+    .list .colhead{padding-block:9px;color:var(--sub);font-size:12.5px}
+    .list .colhead>div,.list .svc{display:grid;grid-template-columns:minmax(96px,150px) 204px minmax(84px,1fr) auto;align-items:center;gap:6px 16px}
+    .list .colhead>div{grid-template-columns:minmax(96px,150px) 204px minmax(84px,1fr) 0}
+    .list .dev{border-top:1px solid var(--line);padding-block:4px}.list .group>.dev:first-child{border-top:0}
+    .list .who{padding-block:10px}.list .svc,.list .none{padding-block:10px;min-height:58px}
+    .list .svc+.svc{border-top:1px dashed var(--line)}
+    .cards .group{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:14px;align-items:start}
+    .cards .dev{background:#fff;border:1px solid var(--line);border-radius:10px;padding:15px 16px}
+    .cards .svc,.cards .none{margin-top:13px}.cards .svc+.svc{border-top:1px solid var(--line);padding-top:13px}
+    .cards .svc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px 10px}
+    .cards .what{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.cards .state{text-align:right}
+    .cards .copyAddr{grid-column:1/-1;grid-row:2;font-size:16px;padding:9px 12px}
+    .cards .ops{grid-column:1/-1;justify-content:flex-start}.cards .ops .more{margin-left:auto}
+
+    /* Menu */
+    #menu{position:fixed;inset:auto;margin:0;padding:6px;min-width:178px;border:1px solid var(--edge);border-radius:9px;background:#fff;color:inherit;box-shadow:0 10px 28px #17292b26}
+    #menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 11px;font-weight:400;outline-offset:-3px}#menu button:hover,#menu button:focus{background:var(--soft)}
+    #menu button.danger:hover{background:#faeeea}#menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+
+    /* Dialogs */
+    dialog{color:inherit;border:1px solid var(--line);background:#fff;overscroll-behavior:contain;overflow-wrap:anywhere}
+    dialog::backdrop{background:#10282b70}
+    #editor{width:min(470px,calc(100vw - 20px));max-height:92dvh;overflow:auto;border-radius:12px;padding:22px}
+    #editor h2{font-size:18px;margin-bottom:12px}#editor label{display:block;margin:13px 0;font-size:13px;font-weight:600}
+    #editor input:not([type=checkbox]),#editor select{display:block;width:100%;min-width:0;margin-top:5px;font-weight:400;font-size:14px;padding:8px 11px}
+    input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;vertical-align:middle}
+    #editor form>footer{margin-top:20px;display:flex;justify-content:flex-end;gap:9px}#editor .bar label{margin:0}
+    #editor.configEditor{width:min(660px,calc(100vw - 20px))}#editor.configEditor .bar,#editor.configEditor details{margin-top:12px}
+    #editor textarea{display:block;width:100%;margin:6px 0 10px;resize:vertical;border:1px solid var(--edge);border-radius:8px;background:#f7faf9;font:13px/1.65 var(--mono);padding:10px;color:inherit}
+    #qrResult img{display:block;width:100%;max-width:420px;margin:12px auto 8px;image-rendering:pixelated}
+    #platformList{border:0;padding:0;margin:14px 0;min-width:0}#platformList label{margin:0;padding:9px 6px;cursor:pointer}
+    #platformList .only{border-radius:8px;background:var(--soft);margin-top:6px}
+    .toolGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}
+    summary{cursor:pointer;color:var(--accent)}
+    #detail{position:fixed;inset:0 0 0 auto;margin:0;width:min(560px,100vw);max-width:none;height:100dvh;max-height:none;border-width:0 0 0 1px;padding:0;overflow:auto}
+    #detail header{position:sticky;top:0;z-index:1;background:#fff;border-bottom:1px solid var(--line);padding:16px 22px;display:flex;align-items:flex-start;gap:12px}
+    #detail header h2{font-size:19px}#detailBody{padding:4px 22px 28px}
+    #detailBody section{padding:16px 0;border-bottom:1px solid var(--line)}#detailBody section:last-child{border:0}#detailBody h3{margin-bottom:9px}
+    .facts{display:grid;grid-template-columns:112px minmax(0,1fr);gap:7px 12px;margin:0}.facts dt{color:var(--sub)}.facts dd{margin:0;overflow-wrap:anywhere}
+    .line{display:flex;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;padding:7px 0}.line+.line{border-top:1px dashed var(--line)}
+    .traffic{display:grid;grid-template-columns:52px 1fr 1fr;gap:5px 12px;font-variant-numeric:tabular-nums}
+    .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+    /* Rules, history, settings */
+    .rule,.historyRow{display:grid;align-items:center;gap:4px 16px;padding:12px 18px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+    .rule:first-child,.historyRow:first-child{border-top:0}.rule{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto}
+    .historyRow{grid-template-columns:128px minmax(0,1fr) auto;padding-block:10px}.historyRow.live time{color:var(--accent);font-weight:600}.historyRow.idle{color:var(--sub)}.historyRow.idle b{font-weight:400}.nothing{padding:13px 18px}.historyRow time{font-variant-numeric:tabular-nums;color:var(--sub)}
+    .historyRow small{display:block}.historyRow aside{text-align:right;font-variant-numeric:tabular-nums}
+    .day{margin:18px 0 8px;font-size:14px}#historyLive .day{margin-top:0}#historyLive:empty+#historyRows .day:first-child{margin-top:0}
+    .set{display:grid;grid-template-columns:minmax(180px,290px) minmax(0,520px);gap:12px 44px;padding:22px 24px}.set+.set{border-top:1px solid var(--line)}
+    .set h2{margin-bottom:5px}.set label{display:block;font-weight:600;font-size:13px;margin-bottom:12px}
+    .set label input,.set input[id]{display:block;width:100%;min-width:0;margin-top:5px;font-weight:400;padding:8px 11px}.set label+input[id]{margin:-7px 0 12px}
+    .set .err{margin-top:10px}.range{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .netRow{display:flex;gap:6px;margin-bottom:8px}.netRow input{flex:1;min-width:0;font-family:var(--mono)}
+
+    #toast{position:fixed;inset:auto auto 20px 50%;transform:translateX(-50%);margin:0;border:0;background:#17383a;color:#fff;border-radius:9px;padding:10px 18px;width:max-content;max-width:90vw}
+
+    @media(max-width:1179px){
+      #shell.on{display:block}
+      #side{position:static;height:auto;flex-direction:row;align-items:center;gap:6px;padding:0 20px;border:0;border-bottom:1px solid var(--line)}
+      #side>b{padding:0 12px 0 0}#side footer{margin:0 0 0 auto}[role=tablist]{flex-direction:row;gap:0}
+      [role=tab]{border-radius:0;padding:14px 12px}[role=tab][aria-selected=true]{background:none;box-shadow:inset 0 -3px var(--accent)}
+      main{padding:18px 20px 36px;margin:auto}
+    }
+    @media(max-width:899px){.viewSwitch{display:none}}
+    @media(max-width:720px){
+      button,select,input:not([type=checkbox]){min-height:42px}
+      #side{flex-wrap:wrap;padding:8px 12px 0;gap:0}#side>b{font-size:16px}#side footer button{min-height:36px}
+      [role=tablist]{order:3;width:100%}[role=tab]{flex:1;text-align:center;padding:9px 2px}
+      main{padding:14px 12px 30px}.tools input[type=search]{flex:1 1 150px}.head .grow{flex:0 0 100%;height:0}.head button.primary,.head [data-op]{flex:1}
+      #filterRow select{flex:1 1 40%;min-width:0}#filterRow label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      .rule{grid-template-columns:minmax(0,1fr) auto;padding:12px 14px}.rule>:nth-child(2){grid-row:2}.rule button{grid-row:1/3;grid-column:2}
+      .historyRow{grid-template-columns:104px minmax(0,1fr);padding-inline:12px;gap:2px 10px}.historyRow aside{grid-column:2;text-align:left}
+      .set{grid-template-columns:minmax(0,1fr);padding:17px 14px}#detail header,#detailBody{padding-inline:16px}.acts button{flex:1 1 30%}
     }
-    body {
-      margin: 0;
-      background: #f3f5f7;
-      color: #162e37;
-      font:
-        14px/1.6 system-ui,
-        "Microsoft YaHei",
-        sans-serif;
-      --t: #066c61;
-      --ln: #dfe6e9;
-      --sub: #596d78;
-    }
-    main,
-    header > div {
-      max-width: 1060px;
-      padding: 0 24px;
-      margin: auto;
-    }
-    header {
-      background: #102e39;
-      color: #fff;
-    }
-    header > div,
-    .row,
-    .bar,
-    .actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    header > div {
-      min-height: 66px;
-    }
-    header b {
-      letter-spacing: 2px;
-      font-size: 18px;
-    }
-    header small {
-      color: #a4c2c9;
-    }
-    .grow {
-      flex: 1;
-    }
-    .bar {
-      justify-content: space-between;
-    }
-    h1,
-    h2,
-    h3,
-    p {
-      margin: 0;
-    }
-    h1 {
-      font-size: 26px;
-      letter-spacing: 0.5px;
-    }
-    h2 {
-      font-size: 17px;
-    }
-    h3 {
-      font-size: 15px;
-    }
-    p,
-    small,
-    .sub {
-      color: var(--sub);
-    }
-    small {
-      font-size: 12px;
-    }
-    code,
-    .num {
-      font-family: ui-monospace, Consolas, monospace;
-    }
-    code {
-      overflow-wrap: anywhere;
-    }
-    button,
-    input,
-    select {
-      color: inherit;
-      font: inherit;
-      line-height: 1.5;
-      background: white;
-      border-radius: 7px;
-      border: 1px solid #ccd8dd;
-      padding: 8px 13px;
-    }
-    button {
-      font-size: 13px;
-      cursor: pointer;
-      font-weight: 550;
-      transition: background 0.15s;
-    }
-    button:hover {
-      background: #edf4f6;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-    button.primary {
-      background: var(--t);
-      border-color: var(--t);
-      color: white;
-    }
-    button.primary:hover {
-      background: #06554f;
-    }
-    button.quiet {
-      border: none;
-      background: none;
-      color: var(--t);
-      padding: 7px 6px;
-    }
-    button.danger {
-      color: #ad3826;
-    }
-    button.quiet:hover {
-      background: #f2f6f6;
-    }
-    header button {
-      color: #fff;
-      background: #ffffff12;
-      border-color: #ffffff38;
-    }
-    header button:hover {
-      background: #ffffff20;
-    }
-    :focus-visible {
-      outline: 3px solid #39aeaf;
-      outline-offset: 3px;
-    }
-    main {
-      padding-block: 34px 70px;
-    }
-    section,
-    dialog {
-      background: white;
-      border: 1px solid var(--ln);
-      border-radius: 14px;
-      box-shadow: 0 3px 5px #15333d04;
-    }
-    section {
-      margin-top: 20px;
-    }
-    .pad {
-      padding: 20px 22px;
-    }
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      padding: 20px 0;
-    }
-    .stats > div {
-      padding: 0 24px;
-      border-left: 1px solid var(--ln);
-    }
-    .stats > div:first-child {
-      border: none;
-    }
-    .num {
-      display: block;
-      font-size: 27px;
-      line-height: 1.35;
-      font-weight: 600;
-    }
-    .entry {
-      border-top: 1px solid var(--ln);
-      padding: 16px 22px;
-      overflow-wrap: anywhere;
-    }
-    .tag {
-      display: inline-block;
-      font-weight: 500;
-      color: #066155;
-      background: #dff5ec;
-      border-radius: 6px;
-      padding: 3px 9px;
-      font-size: 12px;
-    }
-    .gray {
-      color: #586571;
-      background: #eef2f5;
-    }
-    .red {
-      background: #faeee9;
-      color: #a14534;
-    }
-    .svc {
-      background: #f5f7f8;
-      border-radius: 7px;
-      padding: 5px 12px;
-      margin-top: 10px;
-      font-size: 13px;
-    }
-    .arrow {
-      font-size: 20px;
-      color: var(--t);
-    }
-    .empty {
-      border-top: 1px dashed var(--ln);
-      padding: 25px 20px;
-      text-align: center;
-    }
-    .empty p {
-      margin-top: 4px;
-    }
-    .actions {
-      gap: 5px;
-    }
-    .title p,
-    .pad p {
-      margin-top: 5px;
-      font-size: 13px;
-    }
-    .notice {
-      margin-top: 18px;
-      font-size: 13px;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      display: inline-block;
-      background: #5df0be;
-      border-radius: 50%;
-    }
-    dialog {
-      width: min(450px, 94vw);
-      padding: 24px;
-      color: inherit;
-    }
-    dialog:modal { overscroll-behavior: contain; overflow-wrap: anywhere; }
-    dialog::backdrop {
-      overflow: hidden;
-      overscroll-behavior: contain;
-      background: #0b283e72;
-    }
-    dialog h2 {
-      font-size: 20px;
-      margin-bottom: 15px;
-    }
-    label {
-      display: block;
-      margin: 13px 0;
-      font-size: 13px;
-      font-weight: 600;
-    }
-    input:not([type="checkbox"]),
-    select {
-      display: block;
-      width: 100%;
-      margin-top: 5px;
-      min-width: 0;
-      font-weight: 400;
-      font-size: 14px;
-    }
-    input[type="checkbox"] {
-      accent-color: var(--t);
-      vertical-align: middle;
-      width: 17px;
-      height: 17px;
-    }
-    dialog footer {
-      margin-top: 22px;
-      display: flex;
-      justify-content: flex-end;
-      gap: 10px;
-    }
-    dialog p {
-      font-size: 13px;
-    }
-    .err {
-      color: #b1382d;
-      margin-top: 10px;
-    }
-    #login {
-      max-width: 430px;
-      margin: 7vh auto 0;
-      padding: 30px;
-    }
-    #login h1 {
-      margin: 15px 0 5px;
-    }
-    #login button {
-      width: 100%;
-      padding: 11px;
-      margin-top: 10px;
-    }
-    #login .lead {
-      font: 600 12px monospace;
-      color: var(--t);
-      letter-spacing: 2px;
-    }
-    #login input {
-      padding: 10px;
-    }
-    #login p {
-      font-size: 13px;
-      margin-bottom: 16px;
-    }
-    .secretRow { display:flex; align-items:center; gap:8px; }
-    #login .secretRow input { flex:1; min-width:0; margin:0; }
-    #login #toggleSecret { width:auto; margin:0; white-space:nowrap; }
-    #secret::-ms-reveal { display:none; }
-    summary {
-      cursor: pointer;
-    }
-    #toast {
-      position: fixed;
-      bottom: 18px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: #15333d;
-      color: white;
-      box-shadow: 0 6px 24px #142b4430;
-      border-radius: 9px;
-      padding: 11px 18px;
-      width: max-content;
-      max-width: 90vw;
-    }
-    #stale {
-      color: #ad3826;
-    }
-    [hidden] {
-      display: none !important;
-    }
-    @media (max-width: 680px) {
-      main,
-      header > div {
-        padding-inline: 15px;
-      }
-      main {
-        padding-top: 24px;
-      }
-      .pad,
-      .entry {
-        padding: 15px;
-      }
-      .stats {
-        grid-template-columns: 1fr 1fr;
-        row-gap: 18px;
-      }
-      .stats > div:nth-child(3) {
-        border: 0;
-      }
-      .stats > div {
-        padding-inline: 18px;
-      }
-      #login {
-        padding: 21px;
-        margin-top: 4vh;
-      }
-      .num {
-        font-size: 23px;
-      }
-      .actions {
-        width: 100%;
-      }
-      h1 {
-        font-size: 23px;
-      }
-      .bar {
-        gap: 8px;
-      }
-      header small {
-        display: none;
-      }
-      .svc .row {
-        gap: 5px;
-      }
-    }
-    [hidden] {
-      display: none !important;
-    }
-    .tabs {
-      display: flex;
-      gap: 8px;
-      margin: 22px 0 0;
-      border-bottom: 1px solid #ccd9dc;
-      overflow-x: auto;
-    }
-    .tabs button {
-      background: none;
-      border: none;
-      border-radius: 0;
-      color: var(--sub);
-      font-weight: 600;
-      font-size: 15px;
-      flex: none;
-      padding: 12px 18px;
-      border-bottom: 3px solid transparent;
-      outline-offset: -3px;
-    }
-    .tabs button:hover {
-      background: #e5eeee;
-    }
-    .tabs button[aria-selected="true"] {
-      border-color: var(--t);
-      color: var(--t);
-    }
-    .tabs + section,
-    [role="tabpanel"] {
-      margin-top: 14px;
-    }
-    .settingsGrid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 36px;
-      padding-block: 24px;
-    }
-    .settingsGrid > * {
-      min-width: 0;
-    }
-    .settingsGrid dl {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 8px;
-      padding: 15px;
-      background: #f4f7f8;
-      border-radius: 8px;
-    }
-    .settingsGrid dt,
-    .filter span {
-      color: var(--sub);
-    }
-    .settingsGrid dd {
-      margin: 0;
-      text-align: right;
-      font:
-        14px/1.6 Consolas,
-        monospace;
-      overflow-wrap: anywhere;
-    }
-    .settingsGrid p,
-    .help {
-      font-size: 13px;
-      margin-top: 6px;
-    }
-    .settingsGrid .row {
-      margin-top: 15px;
-    }
-    .filter {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 0 20px 16px;
-    }
-    .filter input {
-      max-width: 410px;
-    }
-    .filter span {
-      flex: none;
-      font-size: 13px;
-    }
-    .serviceLine {
-      margin-top: 6px;
-    }
-    .serviceLine code {
-      white-space: normal;
-    }
-    @media (max-width: 720px) {
-      .tabs {
-        gap: 0;
-      }
-      .tabs button {
-        flex: 1 0 auto;
-        font-size: 14px;
-        padding: 11px 6px;
-      }
-      .settingsGrid {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 18px;
-      }
-      .settingsGrid dl {
-        font-size: 13px;
-        padding: 10px;
-      }
-      button {
-        min-height: 44px;
-      }
-      .filter {
-        padding-inline: 12px;
-      }
-      .stats .num {
-        font-size: 21px;
-      }
-    }
-    dialog.configEditor {
-      width: min(660px, calc(100vw - 24px));
-      max-height: 92dvh;
-      overflow: auto;
-      overflow-wrap: anywhere;
-    }
-    dialog textarea {
-      display: block;
-      box-sizing: border-box;
-      max-width: 100%;
-      width: 100%;
-      margin: 6px 0 10px;
-      resize: vertical;
-      border: 1px solid #b9cacc;
-      border-radius: 8px;
-      background: #f6fafa;
-      font:
-        14px/1.65 Consolas,
-        monospace;
-      padding: 10px;
-      color: #123942;
-    }
-    dialog textarea:read-only {
-      color: #54676c;
-    }
-    dialog.configEditor label {
-      margin: 0;
-    }
-    dialog.configEditor .bar,
-    dialog.configEditor details {
-      margin-top: 12px;
-    }
-    dialog.configEditor summary {
-      cursor: pointer;
-      color: var(--t);
-    }
-    dialog h2 {
-      overflow-wrap: anywhere;
-    }
-    @media (max-width: 500px) {
-      dialog.configEditor {
-        padding: 16px;
-      }
-      dialog textarea {
-        font-size: 13px;
-      }
-    }
-    .amber { color: #835419; background: #fff2d8; }
-    .telemetry { margin-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
-    .telemetry summary { color: var(--t); padding-block: 8px; font-weight: 600; }
-    .telemetry summary span { margin-left: 8px; font-weight: 400; }
-    .telemetry h4 { margin: 14px 0 6px; font-size: 14px; }
-    .facts, .traffic {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-      background: #f4f8f9;
-      padding: 12px 14px;
-      gap: 12px;
-      border-radius: 9px;
-      margin: 0;
-    }
-    .facts dt, .traffic small { color: var(--sub); font-size: 12px; display: block; }
-    .facts dd { margin: 2px 0 0; }
-    .traffic b { color: var(--t); margin-right: 10px; }
-    .telemetry .bar { padding-block: 7px; border-bottom: 1px solid var(--ln); }
-    .telemetry .actions { margin-top: 10px; }
-    .channels { font-size: 13px; margin-top: 7px; gap: 6px; }
-    #platformList { border: 0; padding: 0; margin: 14px 0; min-width: 0; }
-    #platformList label { cursor: pointer; margin: 0; padding: 10px 6px; }
-    #platformList .only { border-radius: 8px; background: #eff6f6; margin-top: 6px; }
-    #onlyHelp { margin-top: 5px; }
-    button.primary.risk { background: #a53827; border-color: #a53827; }
-    @media (max-width: 720px) {
-      .telemetry summary { padding-block: 12px; }
-      .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .facts .wide { grid-column: 1 / -1; }
-      .traffic > div { display: grid; grid-template-columns: 46px 1fr 1fr; }
-      .traffic b { margin: 0; }
-      .telemetry .actions button { flex: 1; }
-      .telemetry .row, #devices .row { gap: 6px; }
-    }
-    /* Compact overview and list layout */
-    header>div {min-height:44px;gap:8px}
-    header svg {width:24px;height:24px} header b{font-size:16px}
-    header button,#refresh{min-height:32px;padding:4px 10px}
-    main{padding-block:12px 32px}
-    .overview{display:flex;align-items:center;gap:14px;background:white;border:1px solid var(--ln);border-radius:10px;padding:8px 14px}
-    .overview h1 {font-size:16px;white-space:nowrap}
-    #stats{flex:1;padding:0;gap:0;border:0;box-shadow:none;margin:0}
-    #stats>div{padding:0 8px;display:flex;align-items:center;justify-content:center;gap:9px}
-    #stats .num{font-size:17px;white-space:nowrap;color:#153c46}
-    .tabs{margin-top:6px}.tabs button{padding-block:8px;font-size:14px}
-    [role=tabpanel]{margin-top:10px;border-radius:10px}
-    .bar.pad{padding:11px 15px}.bar.pad h2{font-size:16px}
-    #devices>.entry{padding:9px 15px}.telemetry{margin-top:3px}.telemetry summary{padding-block:4px}
-    .tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:0 15px 10px}
-    .tools input[type=search],.tools select{margin:0;min-width:0;width:auto;padding:6px 9px;font-size:13px;min-height:34px}
-    .tools input[type=search]{flex:1 1 160px;max-width:320px}.tools label{font-weight:500;color:var(--sub);margin:0}
-    .tools small{margin-left:auto}.tools select{max-width:100%}
-    .sl{display:grid;grid-template-columns:minmax(110px,1.3fr) minmax(105px,1fr) minmax(157px,1.25fr) minmax(160px,1.45fr) 115px;align-items:center;gap:10px;padding:7px 15px;font-size:13px}
-    .sl.head{color:var(--sub);background:#f4f8f9;font-size:12px;border-top:1px solid var(--ln);padding-block:6px}
-    .sl.entry:hover{background:#f8fbfb}.sl .actions{justify-content:end;gap:2px;width:auto}
-    .sl .channels{margin:0;gap:4px}.sl .tag{padding:2px 6px;font-size:11px}.sl h3{font-size:14px}.sl small{display:block;font-size:12px}
-    .sl .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#99aab1;margin-right:6px}.sl .dot.on{background:#0a977b}
-    .copyAddr{display:inline-flex;align-items:center;gap:7px;border:1px solid #c9e4df;border-radius:6px;background:#edf8f5;color:#075f55;font:600 13px/1.5 Consolas,monospace;padding:5px 8px;white-space:nowrap;justify-self:start;user-select:all}
-    .copyAddr:hover{background:#d6f0e9}.copyAddr svg{pointer-events:none;flex:none}.sl .quiet{padding:6px 5px}
-    .netRow{display:flex;align-items:center;gap:6px;margin:6px 0}.netRow input[type=text]{width:100%;min-width:0;flex:1;margin:0;font-family:monospace}.netRow button{flex:none}
-    #netForm{border-top:1px solid var(--ln);padding-top:14px;margin-top:16px}#netForm .bar{margin-top:10px}#netMsg{overflow-wrap:anywhere}
-    @media(max-width:860px){.overview h1,.sl.head{display:none}.sl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px}.sl .channels{grid-column:1/3}.sl .actions{grid-column:3}.sl .actions button{min-height:36px}.tools small{margin-left:0}}
-    @media(max-width:720px){main,header>div{padding-inline:10px}.overview{padding:6px;gap:4px}#stats{grid-template-columns:repeat(4,1fr)}#stats>div{flex-direction:column;gap:1px;padding:0 2px}#stats small{font-size:11px}#stats .num{font-size:14px}#refresh{font-size:12px;padding-inline:5px}.tabs button{font-size:13px;padding:7px 5px;min-height:38px}.bar.pad,#devices>.entry{padding:10px}.tools{padding:0 10px 10px}.tools label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.tools input[type=search]{max-width:none;flex:1 1 120px}.tools select{max-width:116px}.tools small{width:100%}.sl{padding:8px 10px;grid-template-columns:minmax(0,1fr) auto}.sl .channels{grid-column:1/-1;grid-row:2}.sl .actions{grid-column:2;grid-row:3}.sl .copyAddr{grid-column:1;grid-row:3;min-height:36px;font-size:12px;gap:4px;padding:4px}.sl .actions button{font-size:12px;padding-inline:4px}.sl .proto{text-align:right}.sl .proto small{display:inline}.sl .proto b{display:block}.sl small{font-size:11px}}
-    @media(max-width:420px){#stats{grid-template-columns:1fr 1fr;row-gap:3px}#stats>div{flex-direction:row;gap:4px}.overview{padding-inline:3px}.sl .copyAddr svg{display:none}}
   </style>
-  <header>
-    <div>
-      <svg
-        width="32"
-        height="32"
-        viewBox="0 0 32 32"
-        fill="none"
-        stroke="#68debf"
-        stroke-width="2"
-      >
-        <path d="M4 7h9v7H4zm15 11h9v7h-9zM9 14v8h6m9-4V10h-7" /></svg
-      ><b>FRP</b><small>局域网管理</small><span class="grow"></span
-      ><small id="scope"></small><button id="logout" hidden>退出</button>
-    </div>
-  </header>
-  <main>
-    <section id="login">
-      <div class="lead">LAN / ACCESS</div>
-      <h1>设备与访问</h1>
-      <p>
-        输入或粘贴管理密钥，查看设备并设置互访权限。同一浏览器下会话有效期为
-        72 小时，刷新和服务升级后可继续使用，只保存临时会话，不保存管理密钥。
-      </p>
-      <form id="unlock">
-        <label for="secret">管理密钥</label>
-        <div class="secretRow">
-          <input id="secret" type="password" placeholder="输入或粘贴管理密钥" autocomplete="off" autocapitalize="none" spellcheck="false" required />
-          <button type="button" id="toggleSecret" aria-controls="secret">显示</button>
-        </div>
-        <button class="primary" type="submit">进入面板</button>
-      </form>
-      <div role="alert" id="error" class="err"></div>
-      <small
-        >首次启动时，服务端在数据目录生成
-        admin.key。不要把它发给接入设备。</small
-      >
-    </section>
-    <div id="app" hidden>
-      <div class="overview"><h1>设备与访问</h1><section class="stats" id="stats"></section><button id="refresh">刷新状态</button></div>
-      <p role="alert" id="stale"></p>
-      <div class="tabs" role="tablist" aria-label="管理栏目">
-        <button
-          type="button"
-          id="tab-0"
-          role="tab"
-          aria-selected="true"
-          tabindex="0"
-          aria-controls="pane-0"
-        >
-          设备</button
-        ><button
-          type="button"
-          id="tab-1"
-          role="tab"
-          aria-selected="false"
-          tabindex="-1"
-          aria-controls="pane-1"
-        >
-          服务</button
-        ><button
-          type="button"
-          id="tab-2"
-          role="tab"
-          aria-selected="false"
-          tabindex="-1"
-          aria-controls="pane-2"
-        >
-          访问规则</button
-        ><button
-          type="button"
-          id="tab-3"
-          role="tab"
-          aria-selected="false"
-          tabindex="-1"
-          aria-controls="pane-3"
-        >
-          系统设置
-        </button>
+  <section id="login" class="box">
+    <h1>FRP 管理</h1>
+    <p>登录后 72 小时内免密，不保存密钥。</p>
+    <form id="unlock">
+      <label for="secret">管理密钥</label>
+      <div class="secretRow">
+        <input id="secret" type="password" placeholder="输入或粘贴管理密钥" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+        <button type="button" id="toggleSecret" aria-controls="secret">显示</button>
       </div>
-      <section role="tabpanel" id="pane-0" aria-labelledby="tab-0">
-        <div class="bar pad">
-          <div>
-            <h2>接入设备</h2>
-            <p>
-              首次接入可多选平台打包，已有客户端可仅导出配置。手机安装 APK 后直接导入 ZIP。
-            </p>
-          </div>
-          <button class="primary" data-op="add">添加设备</button>
-        </div>
-        <div class="tools"><input type="search" id="deviceSearch" aria-label="搜索设备" placeholder="设备、服务或端口"><label for="deviceStatus">设备状态</label><select id="deviceStatus"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="error">异常</option><option value="disabled">已停用</option><option value="manager">管理端</option></select><small id="deviceCount" role="status"></small></div>
-        <div id="devices"></div>
-      </section>
-      <section role="tabpanel" id="pane-1" aria-labelledby="tab-1" hidden>
-        <div class="bar pad">
-          <div>
-            <h2>服务列表</h2>
-          </div>
-          <button class="primary" data-op="service" id="newSvc">
-            添加服务
-          </button>
-        </div>
-        <div class="tools"><input type="search" id="serviceSearch" aria-label="搜索服务" placeholder="设备、服务或端口"><label for="serviceStatus">服务状态</label><select id="serviceStatus"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="error">异常</option><option value="disabled">已停用</option><option value="ok">TCP 可达</option><option value="pending">待确认</option></select><small id="serviceCount" role="status"></small></div>
-        <div id="services"></div>
-      </section>
-      <section role="tabpanel" id="pane-2" aria-labelledby="tab-2" hidden>
-        <div class="bar pad">
-          <div>
-            <h2>被控设备互访</h2>
-            <p>管理端不需要规则。这里只放行被控设备之间的访问，双向需建两条，撤销会断开对应连接。</p>
-          </div>
-          <button class="primary" data-op="grant">新增规则</button>
-        </div>
-        <div class="filter">
-          <input
-            type="search"
-            aria-label="搜索规则"
-            id="ruleSearch"
-            placeholder="搜索来源、目标、服务、协议或端口"
-          /><span id="ruleCount" role="status"></span>
-        </div>
-        <div id="rules"></div>
-      </section>
-      <section role="tabpanel" id="pane-3" aria-labelledby="tab-3" hidden>
-        <div class="pad">
-          <h2>系统设置</h2>
-          <p>导出配置与服务器监听分开管理。</p>
-        </div>
-        <div class="settingsGrid entry">
-          <form id="settingsForm">
-            <h3>被控端接入地址</h3>
-            <p>
-              仅用于之后导出且未设置独立配置的被控端。局域网管理端默认使用启动入口，独立配置优先。
-            </p>
-            <p>当前导出：<code id="exportInfo"></code></p>
-            <label for="endpoint">域名或 IP</label
-            ><input
-              id="endpoint"
-              maxlength="253"
-              required
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <label for="endpointPort">接入端口</label
-            ><input
-              id="endpointPort"
-              type="number"
-              min="1"
-              max="65535"
-              required
-            />
-            <p class="help">
-              所有被控端可以共用同一入口。接入地址写在导出包里，修改后需重新导出；这里不会开放端口或修改服务器监听。
-            </p>
-            <div class="row">
-              <button class="primary" id="saveSettings">保存设置</button
-              ><button type="button" id="restoreSettings">填入默认值</button>
-            </div>
-            <p role="alert" class="err" id="settingsMsg"></p>
-          </form>
-          <div>
-            <h3>运行参数</h3>
-            <p>由 Docker 启动参数控制，仅供查看。</p>
-            <dl id="runtime"></dl>
-            <form id="netForm">
-              <h3>管理网段</h3><p>控制面板和管理端的来源 IP，保存即生效。仅支持私有 IPv4 CIDR（/16 至 /32），请保留当前访问来源。不会修改监听地址或路由。</p>
-              <div id="netRows"></div><p id="netMsg" class="err" role="alert"></p>
-              <div class="bar"><button id="addNet" type="button">添加网段</button><div class="row"><button id="cancelNet" type="button" class="quiet">还原</button><button class="primary" id="saveNet">保存网段</button></div></div>
-            </form><hr style="border:0;border-top:1px solid var(--ln);margin:18px 0"><h3>访问策略</h3>
-            <p>
-              管理端自动可访问全部服务，被控设备之间默认隔离。登录会话最长 72 小时。
-            </p>
-          </div>
-        </div>
-      </section>
-      <p class="notice">
-        在访问端连接 127.0.0.1:访问端口，不是路由器 IP。服务、端口和权限的修改会立即下发到在线设备，离线设备上线后自动获取。请妥善保管配置包，内含设备私钥。
-      </p>
-      <p class="notice">
-        隔离范围：本实例的 STCP / SUDP
-        转发。不限制设备通过其他网络或旧映射直连。
-      </p>
+      <button class="primary" type="submit">进入面板</button>
+    </form>
+    <div role="alert" id="error" class="err"></div>
+  </section>
+  <div id="shell">
+    <div id="side" hidden>
+      <b>FRP</b>
+      <div role="tablist" aria-label="管理栏目">
+        <button type="button" id="tab-0" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-0">连接</button>
+        <button type="button" id="tab-2" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-2">互访权限</button>
+        <button type="button" id="tab-4" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-4">历史</button>
+        <button type="button" id="tab-3" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-3">设置</button>
+      </div>
+      <footer><button type="button" class="quiet" id="refresh">刷新</button><button type="button" class="quiet" id="logout">退出</button></footer>
     </div>
-  </main>
-  <dialog aria-labelledby="heading">
+    <main id="app" hidden>
+      <p role="alert" id="stale"></p>
+      <div role="tabpanel" id="pane-0" aria-labelledby="tab-0">
+        <div class="head">
+          <h1>连接</h1><span class="sub" id="summary"></span><button type="button" class="quiet danger" id="issues" hidden></button><span class="grow"></span>
+          <button type="button" data-op="add">添加设备</button><button type="button" class="primary" data-op="service" id="newSvc">添加服务</button>
+        </div>
+        <div class="tools">
+          <input type="search" id="deviceSearch" aria-label="搜索设备" placeholder="搜索设备、地址或端口">
+          <button type="button" id="filterBtn" aria-expanded="false" aria-controls="filterRow">筛选</button>
+          <button type="button" class="quiet" id="clearFilter" hidden>清除筛选</button>
+          <span class="row" id="managerPick" hidden><label for="manager">管理端</label><select id="manager"></select></span>
+          <span class="grow"></span>
+          <span class="seg viewSwitch" role="group" aria-label="显示方式"><button type="button" data-view="list">列表</button><button type="button" data-view="cards">卡片</button></span>
+        </div>
+        <div class="tools" id="filterRow" hidden>
+          <label for="deviceStatus">设备状态</label><select id="deviceStatus"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="error">异常</option><option value="paused">有暂停的服务</option><option value="disabled">已停用</option></select>
+          <label for="deviceGroup">设备分组</label><select id="deviceGroup"></select>
+          <label for="deviceSort">排序</label><select id="deviceSort"><option value="online">在线优先</option><option value="name">按名称</option><option value="since">最近上线</option></select>
+        </div>
+        <div id="devices"></div>
+      </div>
+      <div role="tabpanel" id="pane-2" aria-labelledby="tab-2" hidden>
+        <div class="head"><h1>互访权限</h1><span class="sub">管理端能访问全部设备，不用加规则。被控设备之间默认不通，要互访就在这里放行。</span><span class="grow"></span><button type="button" class="primary" data-op="grant">新增规则</button></div>
+        <div class="tools"><input type="search" aria-label="搜索规则" id="ruleSearch" placeholder="搜索设备、服务或端口"><small id="ruleCount" role="status"></small></div>
+        <div id="rules" class="box"></div>
+      </div>
+      <div role="tabpanel" id="pane-4" aria-labelledby="tab-4" hidden>
+        <div class="head"><h1>历史</h1><small id="historyCount" role="status"></small><span class="grow"></span><button type="button" id="refreshHistory">刷新记录</button></div>
+        <div class="tools"><span class="seg" role="group" aria-label="记录类型"><button type="button" data-log="connection">连接</button><button type="button" data-log="device">设备在线</button><button type="button" data-log="edit">操作</button></span><input type="search" id="historySearch" aria-label="搜索历史" placeholder="搜索设备、地址或操作"><label for="historyDevice">设备</label><select id="historyDevice"></select><label for="historyRange">时间</label><select id="historyRange"><option value="0">全部时间</option><option value="1">今天</option><option value="7">最近 7 天</option></select></div>
+        <div id="historyLive"></div>
+        <div id="historyRows"></div>
+      </div>
+      <div role="tabpanel" id="pane-3" aria-labelledby="tab-3" hidden>
+        <div class="head"><h1>设置</h1></div>
+        <div class="box">
+          <form class="set" id="settingsForm">
+            <div><h2>接入地址</h2><p>被控设备用它连到服务器，写在导出的配置包里。修改后要重新导出，已有客户端不受影响。</p><p>当前导出：<code id="exportInfo"></code></p></div>
+            <div><label for="endpoint">域名或 IP</label><input id="endpoint" maxlength="253" required autocomplete="off" spellcheck="false">
+              <label for="endpointPort">接入端口</label><input id="endpointPort" type="number" min="1" max="65535" required>
+              <div class="row"><button class="primary" id="saveSettings">保存设置</button><button type="button" id="restoreSettings">填入默认值</button></div><p role="alert" class="err" id="settingsMsg"></p></div>
+          </form>
+          <form class="set" id="netForm">
+            <div><h2>管理网段</h2><p>只有这些内网地址能打开面板、接入管理端。保存后立即生效，请保留你现在所在的网段。</p></div>
+            <div><div id="netRows"></div><div class="row"><button class="primary" id="saveNet">保存网段</button><button id="addNet" type="button">添加网段</button><button id="cancelNet" type="button" class="quiet">还原</button></div><p id="netMsg" class="err" role="alert"></p></div>
+          </form>
+          <form class="set" id="poolForm">
+            <div><h2>地址与端口分配</h2><p>新设备的独立地址和新服务的随机端口从这里分配，已分配的不变。地址池限 127.20.0.0/16 以内。</p></div>
+            <div><label for="pool">地址池</label><input id="pool" name="Pool" required autocomplete="off">
+              <div class="range"><label>最小端口<input type="number" min="1" max="65535" name="MinPort" required></label><label>最大端口<input type="number" min="1" max="65535" name="MaxPort" required></label></div>
+              <div class="row"><button class="primary" id="savePool">保存地址池</button><button type="button" class="quiet" id="resetPool">还原</button></div><p id="poolMsg" class="err" role="alert"></p></div>
+          </form>
+          <div class="set"><div><h2>客户端程序</h2><p>只有程序，不含设备身份，用来更新已接入的设备。首次接入请在设备里点「导出客户端」。</p></div>
+            <div><div class="row" id="downloads"></div><p id="versions" style="margin-top:10px"></p></div></div>
+          <div class="set"><div><h2>服务器</h2><p>由 Docker 启动参数决定，这里只能查看。</p></div><dl class="facts" id="runtime"></dl></div>
+        </div>
+      </div>
+      <div id="menu" popover="auto" role="menu"></div>
+      <dialog id="detail" aria-labelledby="detailName"><header><div class="grow"><h2 id="detailName"></h2><small id="detailSub"></small></div><button type="button" id="closeDetail">关闭</button></header><div id="detailBody"></div></dialog>
+    </main>
+  </div>
+  <dialog id="editor" aria-labelledby="heading">
     <form id="edit">
       <h2 id="heading"></h2>
       <div id="fields"></div>
       <div id="invalid" role="alert" class="err"></div>
-      <footer>
-        <button type="button" id="cancel">取消</button
-        ><button class="primary" id="save">保存</button>
-      </footer>
+      <footer><button type="button" id="cancel">取消</button><button class="primary" id="save">保存</button></footer>
     </form>
   </dialog>
-  <div id="toast" role="status" hidden></div>
+  <div id="toast" role="status" popover="manual"></div>
   <script>
     "use strict";
     const $ = (id) => document.getElementById(id),
-      dialog = document.querySelector("dialog");
+      dialog = $("editor"), detail = $("detail"), menu = $("menu");
     let key = "",
       state,
       action,
       timer,
+      detailId = "",
       seq = 0;
     const esc = (s) =>
       String(s)
@@ -822,10 +257,13 @@
     const name = (d) => esc(d.Label || d.ID),
       find = (id) => state.Devices.find((d) => d.ID === id);
     function say(t) {
-      $("toast").textContent = t;
-      $("toast").hidden = false;
+      const box = $("toast");
+      box.textContent = t;
+      // Reopen so the message sits above any dialog already in the top layer.
+      if (box.matches(":popover-open")) box.hidePopover();
+      box.showPopover();
       clearTimeout(timer);
-      timer = setTimeout(() => ($("toast").hidden = true), 4400);
+      timer = setTimeout(() => box.hidePopover(), 4400);
     }
     async function api(path, body, auth = key) {
       const res = await fetch("/api/" + path, {
@@ -881,41 +319,39 @@
       } catch {}
       key = "";
       state = null;
-      drafting = false;
-      $("settingsForm").reset();
-      netDraft=false;netRev="";$("netRows").replaceChildren();$("netMsg").textContent="";$("scope").title="";
-      for(const prefix of ["device","service"]){$(prefix+"Search").value="";$(prefix+"Status").value="all"}
-      $("ruleSearch").value = "";
-      $("settingsMsg").textContent = "";
-      showTab(0, false);
-      for (const n of ["services", "runtime", "exportInfo", "ruleCount"])
-        $(n).replaceChildren();
-      seq++;
+      detailId = "";
+      drafting = netDraft = poolDraft = false;
+      netRev = "";
+      historySeq++;seq++;records=[];historySig="";probes.clear();
+      for (const id of ["poolForm","settingsForm"]) $(id).reset();
+      for (const id of ["historySearch","deviceSearch","ruleSearch"]) $(id).value = "";
+      if (menu.matches(":popover-open")) menu.hidePopover();
       dialog.close();
-      $("login").hidden = false;
-      $("app").hidden = $("logout").hidden = true;
-      $("scope").textContent = "";
-      for (const id of [
-        "devices",
-        "rules",
-        "stats",
-        "fields",
-        "error",
-        "stale",
-      ])
+      detail.close();
+      showTab(0, false);
+      for (const id of ["devices","rules","historyRows","historyLive","historyCount","historyDevice","versions","runtime","exportInfo","ruleCount","manager",
+        "deviceGroup","netRows","netMsg","poolMsg","settingsMsg","fields","heading","error","stale","summary","detailBody","detailName","detailSub","menu"]) {
         $(id).replaceChildren();
+        delete $(id).dataset.options;
+      }
+      $("login").hidden = false;
+      $("app").hidden = $("side").hidden = true;
+      $("shell").classList.remove("on");
     }
-    async function load() {
+    async function load(poll=false) {
       const n = ++seq;
       try {
         const s = await (await api("state")).json();
-        if (n !== seq) return;
+        const picked = getSelection();
+        if (n !== seq || (poll && (dialog.open || menu.matches(":popover-open") || (!picked.isCollapsed && $("app").contains(picked.anchorNode))))) return;
         const dirty = JSON.stringify(state) !== JSON.stringify(s);
         state = s;
-        $("app").hidden = $("logout").hidden = false;
+        $("app").hidden = $("side").hidden = false;
+        $("shell").classList.add("on");
         $("login").hidden = true;
         $("stale").textContent = "";
         if (dirty) render();
+        if(!$("pane-4").hidden)followHistory();
       } catch (e) {
         $(state ? "stale" : "error").textContent = state
           ? "刷新失败，当前数据可能已过时。请重新连接。"
@@ -952,12 +388,12 @@
       logout(false);
       restoreSession(e.newValue);
     });
-    $("refresh").onclick = load;
+    $("refresh").onclick = async ()=>{await load();if(!$("pane-4").hidden)loadHistory();if(state&&!$("stale").textContent)say("已刷新")};
     setInterval(() => {
-      if (key && !dialog.open && !document.hidden) load();
+      if (key && !dialog.open && !document.hidden) load(true);
     }, 6000);
-    function btn(op, label, id = "", arg = "", danger = false) {
-      return `<button class="quiet ${danger ? "danger" : ""}" data-op="${op}" data-id="${esc(id)}" data-arg="${esc(arg)}">${label}</button>`;
+    function btn(op, label, id = "", arg = "", cls = "", off = "") {
+      return `<button type="button" class="${cls}" data-op="${op}" data-id="${esc(id)}" data-arg="${esc(arg)}"${off ? ` disabled title="${esc(off)}"` : ""}>${label}</button>`;
     }
     const tabs = Array.from(document.querySelectorAll("[role=tab]"));
     function showTab(i, focus = true) {
@@ -967,8 +403,9 @@
         $(tab.getAttribute("aria-controls")).hidden = i !== j;
       });
       if (focus) tabs[i].focus();
+      if(state&&tabs[i].id==="tab-4"){historySig="";followHistory()}
       try {
-        sessionStorage.setItem("frp.tab", String(i));
+        sessionStorage.setItem("frp.tab", tabs[i].id.slice(4));
       } catch {}
     }
     tabs.forEach((tab, i) => {
@@ -987,7 +424,7 @@
       };
     });
     try {
-      const i = Number(sessionStorage.getItem("frp.tab"));
+      const i = tabs.findIndex(tab=>tab.id==="tab-"+sessionStorage.getItem("frp.tab"));
       if (tabs[i]) showTab(i, false);
     } catch {}
     let drafting = false;
@@ -1033,61 +470,73 @@
         $("saveSettings").disabled = false;
       }
     };
+    // Show the name people gave a device wherever the server reports its ID.
+    const nice = (text) => String(text ?? "").replace(/[a-z][a-z0-9_-]{0,30}/g, (w) => find(w)?.Label || w);
+    const protoName = (s) => ({ "tcp+udp": "TCP + UDP", ws: "WebSocket", wss: "WebSocket TLS" })[s.Protocol] || s.Protocol.toUpperCase();
+    const osName = (os) => ({ windows: "Windows", android: "Android", linux: "Linux", darwin: "macOS", macos: "macOS" })[String(os || "").toLowerCase()] || os || "";
+    const address = (s) => (s.Loopback ? `${s.Loopback}:${s.Bind}` : "");
     function renderRules() {
-      const q = $("ruleSearch").value.trim().toLowerCase(),
-        rules = state.Rules;
-      const rows = rules
-        .map((r) => {
-          const [id, n] = r.Target.split("."),
-            d = find(id),
-            src = find(r.From),
-            s = d.Services.find((v) => v.Name === n);
-          if (
-            ![
-              src.Label,
-              src.ID,
-              d.Label,
-              r.Target,
-              s.Protocol,
-              s.Bind,
-              s.Port,
-              s.Tunnel,
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(q)
-          )
-            return "";
-          return `<div class="entry bar"><div><div class="row"><b>${name(src)}</b><span class="arrow">→</span><b>${name(d)}</b><span class="tag">${esc(n)}</span><small>${esc(s.Protocol.toUpperCase())} / ${esc(s.Tunnel.toUpperCase())}</small></div><div class="row serviceLine"><code>${["http", "https", "ws", "wss"].includes(s.Protocol) ? s.Protocol + "://" : ""}127.0.0.1:${esc(s.Bind)}</code><small>${esc(src.ID)} → ${esc(d.ID)}:${esc(s.Port)}</small></div></div>${btn("revoke", "撤销", r.From, r.Target, true)}</div>`;
-        })
-        .filter(Boolean);
-      $("ruleCount").textContent = rows.length + " / " + rules.length + " 条";
-      $("rules").innerHTML =
-        rows.join("") ||
-        `<div class="empty"><h3>${rules.length ? "未找到匹配的规则" : "尚未添加规则"}</h3><p>${rules.length ? "试试其他设备名称或端口。" : "被控设备之间默认隔离，管理端访问不需要规则。"}</p></div>`;
+      const q = $("ruleSearch").value.trim().toLowerCase(), rules = state.Rules;
+      const rows = rules.map((r) => {
+        const cut = r.Target.indexOf("."), d = find(r.Target.slice(0, cut)), n = r.Target.slice(cut + 1),
+          src = find(r.From), s = d?.Services.find((v) => v.Name === n);
+        if (!src || !s) return "";
+        if (![src.Label, src.ID, d.Label, r.Target, protoName(s), address(s), s.Port].join(" ").toLowerCase().includes(q)) return "";
+        return `<div class="rule"><div><b>${name(src)}</b> 可以访问 <b>${name(d)}</b> 的 <b>${esc(n)}</b></div>
+          <div><code>${esc(address(s))}</code> <small>${protoName(s)}，目标端口 ${esc(s.Port)}</small></div>${btn("revoke", "撤销", r.From, r.Target, "quiet danger")}</div>`;
+      }).filter(Boolean);
+      $("ruleCount").textContent = q ? `${rows.length} / ${rules.length} 条` : `${rules.length} 条`;
+      $("rules").innerHTML = rows.join("") ||
+        `<div class="empty"><h3>${rules.length ? "没有找到匹配的规则" : "还没有互访规则"}</h3><p>${rules.length ? "换个设备名或端口试试。" : "被控设备之间现在互相不通。"}</p></div>`;
     }
     $("ruleSearch").oninput = renderRules;
     const statusLabels = {
-      ok: ["可达"], registered: ["已注册", "gray"], pending: ["等待中", "amber"],
-      unreachable: ["不可达", "red"], publish_failed: ["发布失败", "red"],
-      offline: ["离线", "gray"], disabled: ["已停用", "gray"], unknown: ["未知", "gray"],
-      synced: ["已同步"], failed: ["同步失败", "red"], unsupported: ["不支持同步", "gray"],
-      listening: ["监听中"], bind_failed: ["绑定失败", "red"],
+      ok: ["端口正常", "good"], registered: ["已注册，未验证连通", "good"], pending: ["等待上报", "warn"],
+      unreachable: ["目标端口连不上", "bad"], publish_failed: ["注册失败", "bad"],
+      offline: ["离线"], disabled: ["已停用"], unknown: ["未知"], paused: ["已暂停", "warn"],
+      synced: ["已同步", "good"], failed: ["同步失败", "bad"], unsupported: ["需要更新客户端", "warn"],
+      listening: ["监听中", "good"], bind_failed: ["监听失败", "bad"],
     };
     function badge(status, prefix = "") {
-      const [text, tone = ""] = Object.hasOwn(statusLabels, status)
-        ? statusLabels[status] : statusLabels.unknown;
-      return `<span class="tag ${tone}">${esc(prefix)}${text}</span>`;
+      const [text, tone = "sub"] = Object.hasOwn(statusLabels, status) ? statusLabels[status] : statusLabels.unknown;
+      return `<span class="${tone}">${esc(prefix)}${text}</span>`;
     }
-    function availability(s) {
-      const udp = s.Tunnel.includes("sudp");
-      const channels = Object.entries(s.Channels || {}).map(([wire, value]) => {
-        const isUDP = s.Tunnel === "sudp" || wire.endsWith(".udp");
-        return badge(isUDP && value === "ok" ? "registered" : value, isUDP ? "UDP · " : "TCP · ");
-      });
-      const overall = udp && s.Status === "ok" ? "registered" : s.Status;
-      return `<div class="row channels">${channels.length > 1 ? channels.join("") : badge(overall, "服务 · ")}
-        </div>`;
+    // One plain answer per service: can the chosen manager connect, and if not, what is in the way.
+    function linkState(d, s, m) {
+      const is = (tone, text, note = "") => ({ tone, text, note });
+      if (d.Disabled) return is("", "设备已停用");
+      if (s.Paused) return is("warn", "已暂停");
+      if (!d.Online) return is("", "设备离线");
+      if (s.Status === "unreachable") return is("bad", "目标端口连不上", `设备上的 ${s.Port} 端口没有响应`);
+      if (s.Status === "publish_failed") return is("bad", "服务注册失败", "打开设备详情查看原因");
+      if (!m) return d.LAN ? is("", "没有其他管理端在线") : is("warn", "还没有管理端");
+      if (!m.Online) return is("warn", "管理端离线");
+      if (m.Info?.LoopbackSupport === false) return is("warn", "管理端需要更新");
+      const wire = d.ID + "." + s.Name, udp = s.Tunnel.includes("sudp"), tcp = s.Tunnel.includes("stcp");
+      const visits = (tcp && udp ? [wire, wire + ".udp"] : [wire]).map((w) => m.Info?.Visits?.[w]);
+      if (visits.includes("bind_failed")) return is("bad", "管理端监听失败", "编辑服务，换一个连接端口");
+      if (visits.some((v) => v !== "listening")) return is("warn", "正在下发");
+      if (["pending", "unknown"].includes(s.Status)) return is("warn", "等待设备上报");
+      if (!tcp) return is("good", "UDP 已注册", "未验证能否连通");
+      return is("good", "可连接", udp ? "UDP 已注册，未验证连通" : "");
+    }
+    // The manager whose view is shown. A manager's own services are seen from another one.
+    const chosen = (d) => {
+      const m = find($("manager").value);
+      return d && m?.ID === d.ID ? state.Devices.find((x) => x.LAN && !x.Disabled && x.Online && x.ID !== d.ID) : m;
+    };
+    function problems(d) {
+      if (d.Disabled || !d.Online) return [];
+      const i = d.Info || {}, m = chosen(d);
+      return [
+        i.Error || (i.Sync === "failed" && "配置同步失败"), i.RenewError && `证书续期失败：${i.RenewError}`,
+        ...d.Services.map((s) => { const r = linkState(d, s, m); return r.tone === "bad" && `${s.Name}：${r.text}`; }),
+      ].filter(Boolean);
+    }
+    function outdated(info) {
+      const os = String(info?.OS || "").toLowerCase();
+      const target = os === "android" ? state.AndroidCoreVersion : osName(os) !== os ? state.ClientVersion : "";
+      return info?.Version && target && info.Version !== target ? target : "";
     }
     const dateTime = new Intl.DateTimeFormat("zh-CN", {
       year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
@@ -1103,38 +552,51 @@
       while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
       return `${Number(n.toFixed(2))} ${units[i]}`;
     }
-    function deviceDetails(d, expanded) {
-      const i = d.Info || {}, active = i.Active ?? 0;
-      const facts = [
-        ["接入 IP", i.IP], ["系统 / 架构", [i.OS, i.Arch].filter(Boolean).join(" / ")],
-        ["客户端版本", i.Version], ["上线时间", stamp(i.Since)], ["最近心跳", stamp(i.Heartbeat)],
-        ["最后在线", stamp(i.LastSeen)], ["上次断开", stamp(i.Disconnected)],
-        ["断开原因", i.Reason], ["证书到期", i.Expires ? stamp(i.Expires) + (i.Expires*1000>Date.now()?` · 剩余 ${Math.ceil((i.Expires*1000-Date.now())/86400000)} 天`:" · 已过期") : "—"],
-        ["下发版本", i.Revision], ["已确认版本", i.Ack],
-      ].map(([label, value]) => `<div class="${value?.length > 24 ? "wide" : ""}"><dt>${label}</dt><dd>${esc(value || "—")}</dd></div>`).join("");
-      const warnings = [
-        i.Error && `同步错误：${i.Error}`, i.RenewError && `续期失败：${i.RenewError}`,
-        i.DuplicateAt && `重复登录：${stamp(i.DuplicateAt)} · ${i.DuplicateIP || "来源未知"}`,
-      ].filter(Boolean).map(text => `<p class="err">${esc(text)}</p>`).join("");
-      const traffic = [["实时", i.UpRate, i.DownRate, "/s"], ["今日", i.TodayUp, i.TodayDown, ""],
-        ["累计", i.TotalUp, i.TotalDown, ""]].map(([label, up, down, unit]) =>
-          `<div><small>${label}</small><b>↑ ${bytes(up)}${unit}</b><span>↓ ${bytes(down)}${unit}</span></div>`).join("");
-      const visits = Object.entries(i.Visits || {}).map(([wire, status]) =>
-        `<div class="bar"><code>${esc(wire)}</code>${badge(status)}</div>`).join("");
-      const connections = (i.Connections || []).map(c =>
-        `<div class="bar"><div><code>${esc(c.From)} → ${esc(c.Target)}</code><br><small>开始于 ${stamp(c.Since)}</small></div>
-          <span>↑ ${bytes(c.Up)}　↓ ${bytes(c.Down)}</span></div>`).join("");
-      return `<details class="telemetry" data-id="${esc(d.ID)}" ${expanded ? "open" : ""}>
-        <summary>设备详情<span class="sub">${esc(active)} 个连接</span>${badge(i.Sync, "配置 · ")}
-          ${i.RenewError || i.DuplicateAt ? '<span class="tag amber">身份提醒</span>' : ""}</summary>
-        <dl class="facts">${facts}</dl>${warnings}
-        <h4>设备流量 <small>↑ 上传　↓ 下载</small></h4><div class="traffic">${traffic}</div>
-        <h4>活动连接 · ${esc(active)}</h4>${connections || '<p>暂无连接记录</p>'}
-        <h4>访问端监听</h4>${visits || '<p>暂无监听记录</p>'}
-        <div class="actions">${d.Online ? btn("kick", "断开连接", d.ID, "", true) : ""}
-          ${btn("resetidentity", "重置身份", d.ID, "", true)}</div>
-      </details>`;
+    function renderDetail() {
+      const d = detailId && find(detailId);
+      if (!d) { detailId = ""; if (detail.open) detail.close(); return; }
+      const i = d.Info || {}, m = chosen(d), newer = outdated(i), top = detail.scrollTop;
+      $("detailName").textContent = d.Label || d.ID;
+      $("detailSub").textContent = [d.Disabled ? "已停用" : d.Online ? "在线" : "离线", osName(i.OS), d.LAN ? "管理端" : "被控设备", d.Group, d.Favorite && "已置顶"].filter(Boolean).join("，");
+      const warnings = [...problems(d), i.DuplicateAt && `有另一台机器用同一身份登录，已拒绝：${i.DuplicateIP || "来源未知"}，${stamp(i.DuplicateAt)}`]
+        .filter(Boolean).map((t) => `<p class="err">${esc(nice(t))}</p>`).join("");
+      const services = d.Services.map((s) => {
+        const r = linkState(d, s, m), channels = Object.entries(s.Channels || {}).map(([wire, v]) => {
+          const udp = s.Tunnel === "sudp" || wire.endsWith(".udp");
+          return badge(udp && v === "ok" ? "registered" : v, udp ? "UDP " : "TCP ");
+        });
+        return `<div class="line"><div><b>${esc(s.Name)}</b> <small>${protoName(s)}，目标端口 ${esc(s.Port)}</small><br><code>${esc(address(s) || "未分配地址")}</code></div>
+          <div class="acts">${d.Disabled ? "" : btn("update", "编辑", d.ID, s.Name) + btn(s.Paused ? "resume" : "pause", s.Paused ? "恢复" : "暂停", d.ID, s.Name)}${btn("drop", "移除", d.ID, s.Name, "danger")}</div>
+          <small style="width:100%"><span class="${r.tone}">${r.text}</span>${channels.length > 1 ? "，设备侧：" + channels.join("，") : ""}</small></div>`;
+      }).join("");
+      const inbound = state.Rules.filter((r) => r.Target.startsWith(d.ID + ".")), outbound = state.Rules.filter((r) => r.From === d.ID);
+      const ruleLine = (r, text) => `<div class="line"><span>${text}</span>${btn("revoke", "撤销", r.From, r.Target, "quiet danger")}</div>`;
+      const access = (d.LAN ? "<p>可以访问其他全部设备，不需要规则。</p>" : "") +
+        `<p>${d.LAN ? "其他管理端" : "管理端"}始终可以访问它的服务。${d.LAN || inbound.length || outbound.length ? "" : "没有和其他被控设备互访。"}</p>` +
+        inbound.map((r) => ruleLine(r, `<b>${esc(nice(r.From))}</b> 可以访问这台的 ${esc(r.Target.slice(d.ID.length + 1))}`)).join("") +
+        outbound.map((r) => ruleLine(r, `这台可以访问 <b>${esc(nice(r.Target.split(".")[0]))}</b> 的 ${esc(r.Target.slice(r.Target.indexOf(".") + 1))}`)).join("");
+      const traffic = [["现在", i.UpRate, i.DownRate, "/s"], ["今天", i.TodayUp, i.TodayDown, ""], ["累计", i.TotalUp, i.TotalDown, ""]]
+        .map(([k, up, down, u]) => `<span class="sub">${k}</span><span>↑ ${bytes(up)}${u}</span><span>↓ ${bytes(down)}${u}</span>`).join("");
+      const connections = (i.Connections || []).map((c) => `<div class="line"><div><b>${esc(nice(c.From))} → ${esc(nice(c.Target))}</b><br><small>${stamp(c.Since)} 开始</small></div><span>↑ ${bytes(c.Up)}　↓ ${bytes(c.Down)}</span></div>`).join("");
+      const visits = Object.entries(i.Visits || {}).map(([wire, v]) => `<div class="line"><span>${esc(nice(wire))}</span>${badge(v)}</div>`).join("");
+      const left = Math.ceil((i.Expires * 1000 - Date.now()) / 86400000);
+      const facts = [["设备 ID", d.ID], ["独立地址", d.Loopback], ["客户端版本", i.Version && i.Version + (newer ? `，可更新到 ${newer}` : "")], ["系统", [osName(i.OS), i.Arch].filter(Boolean).join(" ")],
+        ["接入 IP", i.IP], ["上线时间", stamp(i.Since)], ["最近心跳", stamp(i.Heartbeat)], ["上次断开", i.Disconnected ? stamp(i.Disconnected) + (i.Reason ? `，${i.Reason}` : "") : ""],
+        ["证书", i.Expires ? (left > 0 ? `剩余 ${left} 天，自动续期` : "已过期") : ""], ["接入参数", d.Custom ? "这台单独设置" : "跟随系统设置"]]
+        .filter(([, v]) => v && v !== "—").map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") + `<dt>配置</dt><dd>${badge(i.Sync)}</dd>`;
+      $("detailBody").innerHTML = `<section><div class="acts">${d.Disabled ? btn("enable", "启用", d.ID, "", "primary") : btn("profile", "导出客户端", d.ID, "", "primary")}${btn("device", "编辑设备", d.ID)}${btn("organize", "分组与置顶", d.ID)}</div>${warnings ? `<div style="margin-top:12px">${warnings}</div>` : ""}</section>
+        <section><h3>服务</h3>${services || "<p>还没有服务。</p>"}${d.Disabled ? "" : `<div class="acts" style="margin-top:10px">${btn("service", "添加服务", d.ID)}</div>`}</section>
+        <section><h3>设备角色</h3><div class="line"><span>${d.LAN ? "管理端，可以访问其他全部设备" : "被控端，只能访问互访权限里放行的服务"}</span>${d.LAN ? btn("demote", "降为被控端", d.ID) : d.Disabled ? "" : btn("promote", "设为管理端", d.ID)}</div></section>
+        <section><h3>访问权限</h3>${access}</section>
+        <section><h3>连接与流量</h3><div class="traffic">${traffic}</div><div style="margin-top:10px">${connections || "<p>现在没有连接。</p>"}</div></section>
+        ${visits ? `<section><h3>这台机器上的连接入口</h3>${visits}</section>` : ""}
+        <section><h3>客户端信息</h3><dl class="facts">${facts}</dl></section>
+        <section><h3>更多操作</h3><div class="acts">${d.Disabled ? "" : btn("config", "接入参数", d.ID)}${d.Loopback ? btn("address", "修改独立地址", d.ID) : ""}${d.Online ? btn("kick", "断开连接", d.ID, "", "danger") : ""}${d.Disabled ? "" : btn("disable", "停用", d.ID, "", "danger")}${btn("resetidentity", "重置身份", d.ID, "", "danger")}${btn("remove", "删除设备", d.ID, "", "danger")}</div></section>`;
+      if (!detail.open) { detail.showModal(); detail.scrollTop = 0; } else detail.scrollTop = top;
     }
+    $("closeDetail").onclick = () => detail.close();
+    detail.onclick = (e) => { if (e.target === detail) detail.close(); };
+    detail.addEventListener("close", () => { detailId = ""; });
     const networks = () => state.Networks || [state.LAN];
     let netDraft=false, netRev="";
     function addNetwork(value="") {
@@ -1158,97 +620,399 @@
       const form=$("netForm");form.querySelectorAll("button,input").forEach(n=>n.disabled=true);
       try{await api("edit",{Op:"networks",Networks:values,Revision:netRev});netDraft=false;netRev="";await load();say("管理网段已保存")}catch(err){$("netMsg").textContent=err.message}finally{form.querySelectorAll("button,input").forEach(n=>n.disabled=false)}
     };
-    function matches(d,s,prefix){
-      const filter=$(prefix+"Status").value, query=$(prefix+"Search").value.trim().toLowerCase();
-      const list=s?[s]:d.Services;
-      const text=[d.Label,d.ID,d.Info?.IP,...list.flatMap(x=>[x.Name,x.Protocol,x.Tunnel,x.Port,`127.0.0.1:${x.Bind}`])].join(" ").toLowerCase();
-      const error=list.some(x=>["unreachable","publish_failed"].includes(x.Status))||(!s&&d.Info?.Sync==="failed");
-      const status={all:true,online:d.Online&&!d.Disabled,offline:!d.Online&&!d.Disabled,disabled:d.Disabled,error,ok:s?.Status==="ok",pending:["pending","unknown"].includes(s?.Status),manager:d.LAN};
-      return status[filter]&&text.includes(query);
+    // Only remember list choices. Never store search text, records, probes or device data.
+    const prefKey="frp.lan.filters.v1", prefs={};
+    const filters=["deviceStatus","deviceGroup","deviceSort","historyRange","historyDevice"];
+    try {
+      const stored=JSON.parse(localStorage.getItem(prefKey)||"{}");
+      for(const id of filters)if(typeof stored[id]==="string")prefs[id]=stored[id];
+    } catch {}
+    for(const id of filters){
+      const el=$(id);
+      if([...el.options].some(o=>o.value===prefs[id]))el.value=prefs[id];
+      el.onchange=()=>{
+        prefs[id]=el.value;
+        try{localStorage.setItem(prefKey,JSON.stringify(prefs))}catch{}
+        if(id.startsWith("history"))renderHistory();else if(state)render();
+      };
     }
-    for(const prefix of ["device","service"]){
-      $(prefix+"Status").onchange=$(prefix+"Search").oninput=()=>{if(state)render()};
+    function choices(id,options,preferred=prefs[id]){
+      const el=$(id), signature=JSON.stringify(options);
+      if(el.dataset.options===signature)return;
+      el.dataset.options=signature;
+      el.replaceChildren(...options.map(([v,label])=>new Option(label,v)));
+      if(options.some(([v])=>v===preferred))el.value=preferred;
     }
-    $("services").addEventListener("click",async e=>{
-      const b=e.target.closest("[data-copy]");if(!b)return;
-      const addr=b.dataset.copy;
-      try{await navigator.clipboard.writeText(addr);say("已复制 "+addr)}catch{
-        const range=document.createRange();range.selectNodeContents(b);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);
-        let ok=false;try{ok=document.execCommand("copy")}catch{}say(ok?"已复制 "+addr:"地址已选中，请手动复制");
+    function ordered(D){
+      const byName=(a,b)=>(a.Label||a.ID).localeCompare(b.Label||b.ID,"zh-CN",{numeric:true});
+      const mode=$("deviceSort").value;
+      return [...D].sort((a,b)=>Number(!!b.Favorite)-Number(!!a.Favorite)||
+        (mode==="since"?(b.Info?.Since||0)-(a.Info?.Since||0):mode==="online"?Number(!!b.Online)-Number(!!a.Online):0)||byName(a,b));
+    }
+    let records=[],historySeq=0,historySig="",logView="connection";
+    const editLabel=k=>({edit:"操作",login:"登录",logout:"退出",export:"导出",start:"服务端"})[k]||k;
+    const clock=new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false});
+    const dayName=new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",weekday:"short"});
+    const shortDay=new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"});
+    const at=t=>clock.format(new Date(t*1000));
+    const sameDay=(a,b)=>new Date(a*1000).toDateString()===new Date(b*1000).toDateString();
+    function dayOf(t){
+      const date=new Date(t*1000), ago=Math.round((new Date().setHours(0,0,0,0)-new Date(date).setHours(0,0,0,0))/86400000);
+      return (ago===0?"今天，":ago===1?"昨天，":"")+dayName.format(date);
+    }
+    const lasted=n=>n<60?`${n} 秒`:n<3600?`${Math.floor(n/60)} 分 ${n%60} 秒`:`${Math.floor(n/3600)} 小时 ${Math.floor(n%3600/60)} 分`;
+    const since=(t,end)=>(sameDay(t,end)?"":shortDay.format(new Date(t*1000))+" ")+at(t);
+    const span=(a,b)=>at(a)===at(b)&&sameDay(a,b)?at(b):`${since(a,b)} – ${at(b)}`;
+    // Service names may equal a device ID, so only the owner part is translated.
+    function route(from,target){
+      const cut=target.indexOf("."), svc=target.slice(cut+1).replace(/\.udp$/,"（UDP）");
+      return [nice(from),nice(target.slice(0,cut)),svc];
+    }
+    // Apps open many short connections. Those on one route within ten minutes read as one entry.
+    function sessions(list){
+      const open=new Map(), out=[];
+      for(const r of list){
+        const start=r.At-(Number(r.Duration)||0), k=r.Source+">"+r.Target, last=open.get(k), n=Math.max(1,r.Count||0);
+        if(last&&last.start-r.At<600&&sameDay(last.end,r.At)){
+          last.start=Math.min(last.start,start);last.count+=n;last.up+=r.Up;last.down+=r.Down;continue;
+        }
+        const s={from:r.Source,target:r.Target,start,end:r.At,count:n,up:r.Up,down:r.Down};
+        open.set(k,s);out.push(s);
       }
+      return out;
+    }
+    function liveSessions(){
+      const byRoute=new Map();
+      for(const d of state.Devices)for(const c of d.Info?.Connections||[]){
+        if(c.From!==d.ID)continue; // Both ends list a connection; count it once.
+        const k=c.From+">"+c.Target, s=byRoute.get(k);
+        if(s){s.start=Math.min(s.start,c.Since);s.count++;s.up+=c.Up;s.down+=c.Down}
+        else byRoute.set(k,{from:c.From,target:c.Target,start:c.Since,count:1,up:c.Up,down:c.Down});
+      }
+      return [...byRoute.values()].sort((a,b)=>b.start-a.start);
+    }
+    // Pair online and offline events into periods. An online event without a prior offline means the end was not recorded.
+    function periods(list){
+      const open=new Map(), out=[];
+      for(const r of [...list].reverse()){
+        const p=open.get(r.Target);
+        if(r.Kind==="online"){
+          if(p)out.push({...p,end:r.At,why:"断开原因没有记录"});
+          open.set(r.Target,{id:r.Target,ip:r.Source,start:r.At});
+        }else{
+          out.push({id:r.Target,ip:p?.ip||r.Source,start:p?.start,end:r.At,why:r.Detail});
+          open.delete(r.Target);
+        }
+      }
+      return out.sort((a,b)=>b.end-a.end);
+    }
+    const traffic=s=>s.up||s.down?`↑ ${bytes(s.up)}　↓ ${bytes(s.down)}`:"没有传输数据";
+    function historyRow(time,main,sub,side,note,cls=""){
+      return `<article class="historyRow ${cls}"><time>${esc(time)}</time><div>${main}${sub?`<small>${esc(sub)}</small>`:""}</div>${side||note?`<aside>${esc(side)}${note?`<small>${esc(note)}</small>`:""}</aside>`:""}</article>`;
+    }
+    function connectionRow(s,live){
+      const [from,to,svc]=route(s.from,s.target), now=Math.floor(Date.now()/1000);
+      return historyRow(live?since(s.start,now)+" 开始":span(s.start,s.end),`<b>${esc(from)}</b> → <b>${esc(to)}</b> 的 ${esc(svc)}`,
+        s.count>1?(live?`${s.count} 个连接`:`共 ${s.count} 次连接`):"",
+        live?"已连 "+lasted(Math.max(0,now-s.start)):s.end>s.start?lasted(s.end-s.start):"不到 1 秒",traffic(s),live?"live":s.up||s.down?"":"idle");
+    }
+    function renderHistory(){
+      if(!state)return;
+      const q=$("historySearch").value.trim().toLowerCase(), id=$("historyDevice").value, now=Math.floor(Date.now()/1000);
+      const from={1:new Date().setHours(0,0,0,0)/1000,7:now-7*86400}[$("historyRange").value]||0;
+      for(const b of document.querySelectorAll("[data-log]"))b.setAttribute("aria-pressed",b.dataset.log===logView);
+      const about=(...parts)=>!id||parts.some(t=>String(t||"").split(/[^a-z0-9_-]+/).includes(id));
+      const has=(...parts)=>parts.join(" ").toLowerCase().includes(q);
+      const logs=[...records].sort((a,b)=>b.At-a.At);
+      let live=[], rows=[], title="", none="";
+      if(logView==="connection"){
+        const keep=s=>about(s.from,s.target.split(".")[0])&&has(...route(s.from,s.target),s.from,s.target);
+        title="正在连接";none="现在没有连接";
+        live=liveSessions().filter(keep).map(s=>connectionRow(s,true));
+        rows=sessions(logs.filter(r=>r.Kind==="connection"&&r.At>=from)).filter(keep).map(s=>[s.end,connectionRow(s)]);
+      }else if(logView==="device"){
+        title="现在在线";none="没有在线的设备";
+        live=state.Devices.filter(d=>d.Online&&about(d.ID)&&has(d.Label,d.ID,d.Info?.IP)).sort((a,b)=>b.Info.Since-a.Info.Since)
+          .map(d=>historyRow(since(d.Info.Since,now)+" 上线",`<b>${name(d)}</b>`,"","已在线 "+lasted(Math.max(0,now-d.Info.Since)),d.Info.IP,"live"));
+        rows=periods(logs.filter(r=>r.Kind==="online"||r.Kind==="offline")).filter(p=>p.end>=from&&about(p.id)&&has(nice(p.id),p.id,p.ip,p.why))
+          .map(p=>[p.end,historyRow(p.start?span(p.start,p.end):at(p.end)+" 离线",`<b>${esc(nice(p.id))}</b>`,p.why,p.start?"在线 "+lasted(p.end-p.start):"",p.ip)]);
+      }else{
+        rows=logs.filter(r=>!["connection","online","offline"].includes(r.Kind)&&r.At>=from).map(r=>{
+          const what=r.Kind==="login"||r.Kind==="logout"?"管理面板":[r.Detail,nice(r.Target)].filter(Boolean).join("：");
+          return about(r.Source,r.Target)&&has(what,r.Source,r.Target,editLabel(r.Kind))&&
+            [r.At,historyRow(at(r.At),`<span class="sub">${esc(editLabel(r.Kind))}</span>　${esc(what)}`,"",nice(r.Source),"")];
+        }).filter(Boolean);
+      }
+      $("historyCount").textContent=`${rows.length} 条记录，保留 30 天`;
+      $("historyLive").innerHTML=title?`<h2 class="day">${title}${live.length?`（${live.length}）`:""}</h2><div class="box">${live.join("")||`<p class="nothing">${none}</p>`}</div>`:"";
+      const byDay=new Map();
+      for(const [t,row] of rows){const day=dayOf(t);if(!byDay.has(day))byDay.set(day,[]);byDay.get(day).push(row)}
+      $("historyRows").innerHTML=[...byDay].map(([day,list])=>`<h2 class="day">${day}</h2><div class="box">${list.join("")}</div>`).join("")||
+        `<h2 class="day">之前的记录</h2><div class="box"><p class="nothing">${id||q||from?"没有符合条件的记录":"还没有记录"}</p></div>`;
+    }
+    async function loadHistory(quiet){
+      const n=++historySeq;
+      if(quiet!==true)$("historyCount").textContent="读取中…";
+      try{
+        const data=await (await api("history")).json();
+        if(n!==historySeq)return;
+        records=data||[];
+        renderHistory();
+      }catch(err){if(n===historySeq)$("historyCount").textContent="历史刷新失败："+err.message}
+    }
+    // Live rows follow each poll. Stored records are fetched again only when something started or ended.
+    function followHistory(){
+      choices("historyDevice",[["","全部设备"],...ordered(state.Devices).map(d=>[d.ID,d.Label||d.ID])]);
+      const sig=JSON.stringify(state.Devices.map(d=>[d.ID,d.Online,d.Info?.Since,(d.Info?.Connections||[]).map(c=>[c.Target,c.Since])]));
+      if(sig===historySig)return renderHistory();
+      historySig=sig;loadHistory(true);
+    }
+    for(const b of document.querySelectorAll("[data-log]"))b.onclick=()=>{logView=b.dataset.log;renderHistory()};
+    $("refreshHistory").onclick=loadHistory;
+    $("historySearch").oninput=renderHistory;
+    const poolDefaults=()=>({Pool:state.Pool||"127.20.0.0/16",MinPort:state.MinPort||20000,MaxPort:state.MaxPort||29999});
+    let poolDraft=false;
+    function fillPool(){
+      poolDraft=false;$("poolMsg").textContent="";
+      for(const [k,v] of Object.entries(poolDefaults()))$("poolForm").elements[k].value=v;
+    }
+    function loopNumber(ip){
+      if(!/^127\.20\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.test(ip))return -1;
+      const [a,b]=ip.split(".").slice(2).map(Number);
+      return a<256&&b<256?a*256+b:-1;
+    }
+    function poolRange(cidr){
+      const [ip,bits]=cidr.split("/"), start=loopNumber(ip), size=2**(32-Number(bits));
+      if(start<0||!/^(1[6-9]|2\d|3[0-2])$/.test(bits)||cidr!==ip+"/"+bits||start%size)return null;
+      return {start,end:start+size};
+    }
+    function validAddress(ip){
+      const n=loopNumber(ip), range=poolRange(poolDefaults().Pool);
+      return range&&n>=range.start&&n<range.end&&n%256!==0&&n%256!==255;
+    }
+    $("poolForm").oninput=()=>poolDraft=true;
+    $("resetPool").onclick=fillPool;
+    $("poolForm").onsubmit=async e=>{
+      e.preventDefault();
+      const {Pool,MinPort,MaxPort}=Object.fromEntries(new FormData(e.target));
+      try{
+        if(!poolRange(Pool.trim()))throw Error("请输入 127.20.0.0/16 内的网络地址，例如 127.20.1.0/24。");
+        if(+MinPort>+MaxPort)throw Error("最小端口不能大于最大端口。");
+        $("savePool").disabled=true;
+        await api("edit",{Op:"pool",Pool:Pool.trim(),MinPort:+MinPort,MaxPort:+MaxPort});
+        poolDraft=false;await load();if(state){fillPool();say("地址池已保存")}
+      }catch(err){$("poolMsg").textContent=err.message}finally{$("savePool").disabled=false}
+    };
+    function download(blob,file){
+      const a=document.createElement("a");a.download=file;a.href=URL.createObjectURL(blob);a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    }
+    for(const Platform of ["Windows","Linux","macOS","Android"]){
+      const b=document.createElement("button");b.dataset.platform=Platform;b.textContent=Platform;
+      b.onclick=async()=>{
+        const session=key;b.disabled=true;b.textContent="下载中…";
+        try{
+          const res=await api("program",{Platform}), blob=await res.blob();
+          if(session===key)download(blob,`frpc-${Platform}.zip`);
+        }catch(err){say(err.message)}finally{b.disabled=false;b.textContent=Platform}
+      };
+      $("downloads").append(b);
+    }
+    async function copyText(text,el){
+      try{await navigator.clipboard.writeText(text);say("已复制 "+text)}catch{
+        const sel=getSelection();
+        if(el){const range=document.createRange();range.selectNodeContents(el);sel.removeAllRanges();sel.addRange(range)}
+        let ok=false;try{ok=!!el&&document.execCommand("copy")}catch{}
+        say(ok?"已复制 "+text:"浏览器不允许复制，请手动复制："+text);
+      }
+    }
+    function copyEndpoint(addr){
+      return `<button type="button" class="copyAddr" data-copy="${esc(addr)}" aria-label="复制 ${esc(addr)}" title="点击复制">${esc(addr)}<svg aria-hidden="true" width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M12 4V3Q12 2 11 2H3Q2 2 2 3V11Q2 12 3 12H4"/></svg></button>`;
+    }
+    // Services stay protocol-only on the server. Port and name only pick a shortcut here.
+    function shortcut(s){
+      const is=(ports,word)=>ports.includes(s.Port)||new RegExp(word,"i").test(s.Name);
+      if(!address(s)||!s.Tunnel.includes("stcp"))return null;
+      if(["http","https"].includes(s.Protocol))return ["web","打开网页"];
+      if(is([3389],"rdp"))return ["rdp","远程桌面"];
+      if(is([5555,5001],"adb"))return ["adb","ADB 命令"];
+      if(is([22],"ssh"))return ["ssh","SSH 命令"];
+      return null;
+    }
+    function connect(kind,d,s,el){
+      const addr=address(s);
+      if(loopNumber(s.Loopback)<0||!Number.isInteger(s.Bind))return say("访问地址无效");
+      if(kind==="web")return window.open(`${s.Protocol}://${addr}`,"_blank","noopener,noreferrer");
+      if(kind==="adb")return copyText(`adb connect ${addr}`);
+      if(kind==="ssh")return copyText(`ssh -p ${s.Bind} ${s.Loopback}`);
+      const file=(d.Label||d.ID).replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_");
+      download(new Blob([`full address:s:${addr}\r\nauthentication level:i:2\r\nredirectclipboard:i:0\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\n`],{type:"application/rdp"}),`${file}.rdp`);
+      say("已下载，打开文件即可连接");
+    }
+    $("manager").onchange=render;
+    const probes=new Map();
+    function probeKey(d,s,m){
+      return JSON.stringify([d.ID,s.Name,s.Port,s.Bind,s.Loopback,s.Protocol,m?.ID,d.Info?.Since,m?.Info?.Since]);
+    }
+    async function probe(d,s,m){
+      if(!m)return;
+      const k=probeKey(d,s,m);
+      if(probes.get(k)?.pending)return;
+      const result={pending:true,text:"正在检测…"};probes.set(k,result);render();
+      try{
+        const r=await (await api("probe",{ID:d.ID,Service:s.Name,From:m.ID})).json();
+        const tcp={ok:"隧道和目标端口都正常，登录需自行确认",failed:"TCP 连接失败",unsupported:"客户端版本不支持检测"};
+        result.text=[r.TCP&&(tcp[r.TCP]||"TCP 结果未知"),r.UDP&&(r.UDP==="registered"?"UDP 已注册，未验证连通":"UDP 注册状态未知"),r.Error].filter(Boolean).join("；")||"没有返回结果";
+        result.bad=!!r.Error||r.TCP==="failed";
+      }catch(err){result.text="检测失败："+err.message;result.bad=true}
+      result.pending=false;
+      result.text=`${clock.format(new Date())} 从 ${m.Label||m.ID} 检测：${result.text}`;
+      if(state&&probes.get(k)===result)render();
+    }
+    function connectionTools(d,s){
+      const items=[["ADB 命令",`adb connect ${address(s)}`],["SSH 命令",`ssh -p ${s.Bind} ${s.Loopback}`]];
+      openForm("其他连接方式",`<p>点击即复制，在管理端电脑上使用。</p>
+        <input id="toolValue" aria-label="复制内容" readonly value="${esc(items[0][1])}">
+        <div class="toolGrid">${items.map(([label],i)=>`<button type="button" data-tool="${i}">${label}</button>`).join("")}
+        <button type="button" id="rdp">下载 .rdp</button></div>`,"");
+      $("save").hidden=true;$("cancel").textContent="关闭";
+      const field=$("toolValue"),msg=$("invalid");
+      for(const b of $("fields").querySelectorAll("[data-tool]"))b.onclick=async()=>{
+        field.value=items[+b.dataset.tool][1];
+        try{await navigator.clipboard.writeText(field.value)}catch{
+          field.select();let ok=false;try{ok=document.execCommand("copy")}catch{}
+          if(!ok){msg.textContent="已选中，请手动复制";return}
+        }
+        say("已复制 "+field.value);
+      };
+      $("rdp").onclick=()=>connect("rdp",d,s);
+    }
+
+    // One shared menu, filled for the service whose button opened it.
+    let menuFrom=null, pressedOpen=null;
+    // A press on the open menu's own button dismisses it natively; the click must not reopen it.
+    addEventListener("pointerdown",()=>{pressedOpen=menu.matches(":popover-open")?menuFrom:null},true);
+    function openMenu(b,d,s,keyboard){
+      if(!keyboard&&b===pressedOpen)return;
+      menu.innerHTML=[btn("detail","设备详情",d.ID),s.Tunnel.includes("stcp")&&address(s)?btn("tools","其他连接方式",d.ID,s.Name):"",d.Disabled?"":btn("update","编辑服务",d.ID,s.Name),
+        d.Disabled||s.Paused?"":btn("pause","暂停服务",d.ID,s.Name),"<hr>",btn("drop","移除服务",d.ID,s.Name,"danger")].join("");
+      for(const el of menu.querySelectorAll("button")){el.setAttribute("role","menuitem");el.tabIndex=-1}
+      menu.setAttribute("aria-label",`${d.Label||d.ID} ${s.Name}`);
+      menuFrom=b;b.setAttribute("aria-expanded","true");
+      menu.showPopover();
+      const at=b.getBoundingClientRect(), w=menu.offsetWidth, h=menu.offsetHeight;
+      menu.style.left=Math.max(8,Math.min(at.right-w,innerWidth-w-8))+"px";
+      menu.style.top=(at.bottom+h+8<innerHeight?at.bottom+5:Math.max(8,at.top-h-5))+"px";
+      if(keyboard)menu.querySelector("button").focus({preventScroll:true});
+    }
+    menu.addEventListener("beforetoggle",e=>{
+      if(e.newState==="closed")menuFrom?.setAttribute("aria-expanded","false");
     });
-    function renderServices(D,canAdd){
-      const all=D.flatMap(d=>d.Services.map(s=>({d,s}))), rows=all.filter(({d,s})=>matches(d,s,"service"));
-      $("serviceCount").textContent=`${rows.length} / ${all.length} 项`;
-      const head='<div class="sl head"><span>设备 / 服务</span><span>协议 / 目标端口</span><span>访问地址 · 点击复制</span><span>服务状态</span><span style="text-align:right">操作</span></div>';
-      $("services").innerHTML=rows.length?head+rows.map(({d,s})=>{
-        const addr=`127.0.0.1:${s.Bind}`;
-        return `<div class="entry sl"><div title="${esc(d.ID)}"><h3>${name(d)}</h3><small><i class="dot ${d.Online&&!d.Disabled?'on':''}"></i>${d.Disabled?'停用':d.Online?'在线':'离线'} · <span>${esc(s.Name)}</span></small></div>
-        <div class="proto"><b>${esc(s.Protocol.toUpperCase())}</b><small>${esc(s.Tunnel.toUpperCase())} :${esc(s.Port)}</small></div>
-        <button type="button" class="copyAddr" data-copy="${esc(addr)}" aria-label="复制 ${esc(addr)}" title="点击复制访问地址">${esc(addr)}<svg aria-hidden="true" width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M12 4V3Q12 2 11 2H3Q2 2 2 3V11Q2 12 3 12H4"/></svg></button>
-        ${availability(s)}<div class="actions">${d.Disabled?"":btn("update","编辑服务",d.ID,s.Name)}${btn("drop","移除",d.ID,s.Name,true)}</div></div>`;
-      }).join("")+(rows.some(({s})=>s.Tunnel.includes("sudp"))?'<small style="display:block;padding:7px 15px;border-top:1px solid var(--ln)">UDP 仅显示注册状态，未验证实际可达性。</small>':""):
-        `<div class="empty">${all.length?"没有符合筛选条件的服务":canAdd?"尚未添加服务":"请先添加被控设备"}</div>`;
+    menu.addEventListener("keydown",e=>{
+      const items=[...menu.querySelectorAll("button")], i=items.indexOf(document.activeElement);
+      const next={ArrowDown:(i+1)%items.length,ArrowUp:(i<0?0:i+items.length-1)%items.length,Home:0,End:items.length-1}[e.key];
+      if(next!==undefined){e.preventDefault();items[next].focus({preventScroll:true})}
+      if(e.key==="Tab"){menuFrom?.focus({preventScroll:true});menu.hidePopover()}
+    });
+    addEventListener("scroll",()=>{if(menu.matches(":popover-open"))menu.hidePopover()},{capture:true,passive:true});
+    addEventListener("resize",()=>{if(menu.matches(":popover-open"))menu.hidePopover()});
+
+    // List on wide screens, cards when chosen or when there is no room for columns.
+    const wide=matchMedia("(min-width:900px)"), viewKey="frp.lan.view";
+    let view="list";
+    try{if(localStorage.getItem(viewKey)==="cards")view="cards"}catch{}
+    wide.addEventListener("change",()=>{if(state)render()});
+    for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{
+      view=b.dataset.view;try{localStorage.setItem(viewKey,view)}catch{}
+      render();
+    };
+    function setFilter(id,value){$(id).value=value;$(id).onchange()}
+    $("deviceSearch").oninput=()=>{if(state)render()};
+    $("filterBtn").onclick=()=>{const row=$("filterRow");row.hidden=!row.hidden;$("filterBtn").setAttribute("aria-expanded",!row.hidden)};
+    $("clearFilter").onclick=()=>{$("deviceSearch").value="";setFilter("deviceStatus","all");setFilter("deviceGroup","")};
+    $("issues").onclick=()=>{$("deviceSearch").value="";setFilter("deviceGroup","");setFilter("deviceStatus","error")};
+
+    // Services to show for a device, or null when the filters hide it.
+    function visible(d){
+      const q=$("deviceSearch").value.trim().toLowerCase(), group=$("deviceGroup").value;
+      if(group&&group!=="g:"+(d.Group||""))return null;
+      const status={all:true,online:d.Online&&!d.Disabled,offline:!d.Online&&!d.Disabled,disabled:d.Disabled,paused:d.Services.some(s=>s.Paused),error:problems(d).length>0};
+      if(!status[$("deviceStatus").value])return null;
+      if(!q||[d.Label,d.ID,d.Group,d.Info?.IP].join(" ").toLowerCase().includes(q))return d.Services;
+      const hits=d.Services.filter(s=>[s.Name,protoName(s),s.Port,address(s)].join(" ").toLowerCase().includes(q));
+      return hits.length?hits:null;
+    }
+    function serviceRow(d,s,m){
+      const addr=address(s), r=linkState(d,s,m), quick=shortcut(s), live=d.Online&&!d.Disabled&&!s.Paused;
+      const result=live&&m&&probes.get(probeKey(d,s,m));
+      const main=d.Disabled?btn("enable","启用设备",d.ID):s.Paused?btn("resume","恢复",d.ID,s.Name):quick?btn("connect",quick[1],d.ID,s.Name,r.tone==="good"?"primary":""):"";
+      return `<div class="svc" data-svc="${esc(s.Name)}"><div class="what"><b>${esc(s.Name)}</b><small>${protoName(s)}，目标 ${esc(s.Port)}</small></div>
+        ${addr?copyEndpoint(addr):'<span class="sub">未分配地址</span>'}
+        <div class="state"><span class="${r.tone||"sub"}">${r.text}</span>${r.note?`<small>${esc(r.note)}</small>`:""}</div>
+        <div class="ops">${main}${live?btn("probe",result?.pending?"检测中":"检测",d.ID,s.Name,"",m?.Online?"":"需要一台在线的管理端"):""}
+          <button type="button" class="more" data-op="menu" data-id="${esc(d.ID)}" data-arg="${esc(s.Name)}" aria-haspopup="menu" aria-expanded="false">更多</button></div>
+        <div class="probeResult ${result?.bad?"bad":""}" role="status">${esc(result?.text||"")}</div></div>`;
+    }
+    function deviceRow(d,services){
+      const m=chosen(d);
+      const bad=problems(d), i=d.Info||{}, tone=d.Disabled||!d.Online?"":bad.length?"bad":i.Sync==="unsupported"?"warn":"good";
+      const about=[d.Disabled?"已停用":!d.Online&&"离线",osName(i.OS),d.Favorite&&"置顶"].filter(Boolean).join("，");
+      const own=[i.Error||(i.Sync==="failed"&&"配置同步失败"),i.RenewError&&"证书续期失败",i.DuplicateAt&&"有重复登录"].filter(Boolean).join("，");
+      return `<div class="dev" data-dev="${esc(d.ID)}"><div class="who"><h3><i class="dot ${tone}"></i>${btn("detail",name(d),d.ID)}</h3><small>${esc(about||"在线")}</small>${i.Version?`<small class="ver">客户端 ${esc(i.Version)}${outdated(i)?"，可更新":""}</small>`:""}${own?`<small class="${bad.length?"bad":"warn"}">${esc(nice(own))}</small>`:""}</div>
+        <div>${services.length?services.map(s=>serviceRow(d,s,m)).join(""):
+          `<div class="none"><span>${d.LAN?"可以访问其他全部设备":"还没有服务"}</span>${d.LAN||d.Disabled?btn("detail","详情",d.ID):btn("service","添加服务",d.ID)}</div>`}</div></div>`;
     }
     function renderMore() {
       if(!netDraft&&netRev!==networks().join(","))fillNetworks();
-      const { Runtime: rt, Devices: D } = state;
-      if (!drafting) fillSettings();
-      const address = (a, p) => (a.includes(":") ? `[${a}]:${p}` : `${a}:${p}`);
-      $("runtime").innerHTML = [
-        ["默认接入", address(rt.DefaultHost, rt.DefaultPort)],
-        ["面板地址", rt.Admin],
-
-      ]
-        .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`)
-        .join("");
-      $("exportInfo").textContent = address(
-        state.Endpoint || rt.DefaultHost,
-        state.EndpointPort || rt.DefaultPort,
-      );
-      const canAdd = D.some((d) => !d.LAN && !d.Disabled);
-      $("newSvc").disabled = !canAdd;
-      renderServices(D,canAdd);
+      if(!poolDraft)fillPool();
+      if(!drafting)fillSettings();
+      const rt=state.Runtime, join=(a,p)=>(a.includes(":")?`[${a}]:${p}`:`${a}:${p}`);
+      $("runtime").innerHTML=[["版本",state.Version],["面板地址",rt.Admin],["默认接入",join(rt.DefaultHost,rt.DefaultPort)],["当前连接",`${state.Streams} 个`]]
+        .map(([k,v])=>`<dt>${k}</dt><dd>${esc(v||"—")}</dd>`).join("");
+      $("exportInfo").textContent=join(state.Endpoint||rt.DefaultHost,state.EndpointPort||rt.DefaultPort);
+      $("versions").textContent=`当前版本：电脑端 ${state.ClientVersion||"—"}，Android APK ${state.AndroidVersion||"—"}（核心 ${state.AndroidCoreVersion||"—"}）`;
+      $("newSvc").disabled=!state.Devices.some(d=>!d.Disabled);
       renderRules();
     }
-
     function render() {
-      let { Devices: D, Rules: R } = state;
-      $("scope").textContent = networks().length>1?`${networks().length} 个管理网段`:state.LAN;
-      $("scope").title=networks().join("、");
-      $("stats").innerHTML = [
-        ["在线设备", D.filter((d) => d.Online).length + " / " + D.length],
-        ["已配置服务", D.reduce((n, d) => n + d.Services.length, 0)],
-        ["放行规则", R.length],
-        ["活动连接", state.Streams],
-      ]
-        .map(
-          ([k, v]) => `<div><small>${k}</small><b class="num">${esc(v)}</b></div>`,
-        )
-        .join("");
-      const focus = document.activeElement;
-      const expanded = new Set(Array.from($("devices").querySelectorAll("details[open]"), el => el.dataset.id));
-      const shown = D.filter(d=>matches(d,null,"device"));
-      $("deviceCount").textContent=`${shown.length} / ${D.length} 台`;
-      $("devices").innerHTML =
-        shown.map(
-          (d) =>
-            `<div class="entry"><div class="bar"><div class="row"><h3>${name(d)}</h3>${d.Custom ? `<span class="tag">独立配置</span>` : ""}${d.Label ? `<code>${esc(d.ID)}</code>` : ""}<span class="tag ${d.Disabled ? "red" : d.Online ? "" : "gray"}">${d.Disabled ? "已停用" : d.Online ? "在线" : "离线"}</span><small>${d.LAN ? "局域网管理端 · 仅访问" : "被控端 · 可发布服务"}</small></div><div class="actions">${!d.LAN && !d.Disabled ? btn("service", "添加服务", d.ID) : d.LAN && !d.Disabled ? btn("publisher", "改为被控端", d.ID) : ""}${!d.Disabled ? btn("config", "编辑配置", d.ID) + btn("profile", "导出", d.ID) : ""}${btn("device", "编辑设备", d.ID)}${d.Disabled ? btn("enable", "启用", d.ID) : btn("disable", "停用", d.ID)}${btn("remove", "删除", d.ID, "", true)}</div></div>${deviceDetails(d, expanded.has(d.ID))}</div>`,
-        ).join("") ||
-        (D.length?'<div class="empty">没有符合筛选条件的设备</div>': '<div class="empty"><h3>还没有接入设备</h3><p>先添加设备，再给被控设备添加服务。</p></div>');
+      const D=state.Devices, focus=document.activeElement, inDetail=detail.contains(focus);
+      const groups=[...new Set(D.map(d=>d.Group).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"zh-CN",{numeric:true}));
+      choices("deviceGroup",[["","全部分组"],...groups.map(g=>["g:"+g,g]),...(groups.length?[["g:","未分组"]]:[])]);
+      const managers=D.filter(d=>d.LAN&&!d.Disabled).sort((a,b)=>Number(b.Online)-Number(a.Online));
+      choices("manager",managers.length?managers.map(d=>[d.ID,(d.Label||d.ID)+(d.Online?"":"（离线）")]):[["","暂无管理端"]],$("manager").value);
+      $("managerPick").hidden=managers.length<2;
+      const m=chosen(), troubled=D.filter(d=>problems(d).length).length, online=D.filter(d=>d.Online).length;
+      $("summary").textContent=D.length?`${online} 台在线，共 ${D.length} 台`:"";
+      $("issues").hidden=!troubled;$("issues").textContent=`${troubled} 台有问题`;
+      const active=Number($("deviceStatus").value!=="all")+Number(!!$("deviceGroup").value);
+      $("filterBtn").textContent=active?`筛选（${active}）`:"筛选";
+      $("clearFilter").hidden=!active&&!$("deviceSearch").value;
+      const mode=wide.matches?view:"cards";
+      for(const b of document.querySelectorAll("[data-view]"))b.setAttribute("aria-pressed",b.dataset.view===view);
+      const shown=ordered(D).map(d=>[d,visible(d)]).filter(([,s])=>s), sections=[];
+      const plain=shown.filter(([d])=>!d.LAN);
+      if(groups.length)for(const g of [...groups,""])sections.push([g||"未分组","",plain.filter(([d])=>(d.Group||"")===g)]);
+      else sections.push(["被控设备","",plain]);
+      sections.push(["管理端","可以访问其他全部设备",shown.filter(([d])=>d.LAN)]);
+      let head='<div class="colhead"><span>设备</span><div><span>服务</span><span>连接地址</span><span>状态</span><span></span></div></div>';
+      $("devices").className=mode;
+      $("devices").innerHTML=sections.filter(([,,rows])=>rows.length).map(([title,note,rows])=>{
+        const first=rows.some(([d])=>d.Services.length)?head:"";if(first)head="";
+        return `<h2 class="sec">${esc(title)}${note?`<small>${note}</small>`:""}</h2><div class="group">${first}${rows.map(([d,s])=>deviceRow(d,s)).join("")}</div>`;
+      }).join("")||(D.length?'<div class="empty box"><h3>没有符合条件的设备</h3><p>换个关键词，或清除筛选。</p></div>':
+        `<div class="empty box"><h3>还没有设备</h3><p>先添加管理端（你现在用的电脑），再添加要远程控制的设备。</p>${btn("add","添加设备","","","primary")}</div>`);
       renderMore();
-      if(focus?.dataset.copy&&!focus.isConnected)Array.from($("services").querySelectorAll("[data-copy]")).find(el=>el.dataset.copy===focus.dataset.copy)?.focus({preventScroll:true});
-      // Polling changes counters frequently; keep keyboard focus on the same action.
-      if (focus && !focus.isConnected && focus.closest("[data-id]")) {
-        const selector = focus.matches("summary") ? "details > summary" : "button[data-op]";
-        const identity = el => JSON.stringify(el.closest("[data-id]")?.dataset);
-        const next = Array.from($("app").querySelectorAll(selector)).find(el => identity(el) === identity(focus));
-        next?.focus({ preventScroll: true });
+      if(detailId)renderDetail();
+      // Polling replaces the rows; keep keyboard focus on the same control.
+      if(focus&&!focus.isConnected&&(focus.dataset.op||focus.dataset.copy)){
+        const same=JSON.stringify(focus.dataset), box=focus.closest("[data-dev]")?.dataset.dev;
+        [...(inDetail?detail:$("app")).querySelectorAll("button")].find(el=>JSON.stringify(el.dataset)===same&&el.closest("[data-dev]")?.dataset.dev===box)?.focus({preventScroll:true});
       }
     }
     const idInput = (key, title, ph) =>
-      `<label>${title}<input name="${key}" required maxlength="31" pattern="[a-z][a-z0-9_\\-]{0,30}" placeholder="${ph}" title="小写字母开头，可含数字、下划线和短横线"></label>`;
+      `<label>${title}<input name="${key}" required maxlength="31" pattern="[a-z\\p{Script=Han}][a-z0-9_\\p{Script=Han}\\-]{0,30}" placeholder="${ph}" title="以汉字或小写字母开头，可含数字、下划线和短横线，不能有空格"></label>`;
     function openForm(title, html, ok) {
+      $("save").hidden=false;$("cancel").textContent="取消";
       $("fields").oninput = null;
       dialog.classList.toggle("configEditor", action.Op === "config");
       $("heading").textContent = title;
@@ -1273,50 +1037,52 @@
                 ),
             ).map(
               (s) =>
-                `<option value="${esc(d.ID)}.${esc(s.Name)}">${name(d)} / ${esc(d.ID)} · ${esc(s.Name)} / ${esc(s.Tunnel.toUpperCase())} :${esc(s.Port)}</option>`,
+                `<option value="${esc(d.ID)}.${esc(s.Name)}">${name(d)} 的 ${esc(s.Name)}（${protoName(s)}）</option>`,
             ),
       );
       $("target").innerHTML =
         opts.join("") || '<option value="">没有可授权的服务</option>';
       $("save").disabled = !opts.length;
       $("hint").textContent = opts.length
-        ? "只允许所选来源访问这一项服务，不会自动放行反向连接。"
-        : "请切换来源，或在另一台被控设备上添加服务。";
+        ? "只放行这一个方向、这一项服务。"
+        : "换一个来源，或先给另一台设备添加服务。";
     }
     $("app").onclick = async (e) => {
+      const copy = e.target.closest("[data-copy]");
+      if (copy) return copyText(copy.dataset.copy, copy);
       const { op, id, arg } = e.target.dataset;
       if (!op) return;
-      const d = find(id);
+      const d = find(id), picked = d?.Services.find((s) => s.Name === arg);
+      if (op === "menu") return openMenu(e.target, d, picked, e.detail === 0);
+      if (menu.contains(e.target)) { menu.hidePopover(); menuFrom?.focus({ preventScroll: true }); }
+      if (op === "detail") { detailId = id; return renderDetail(); }
+      if (op === "connect") return connect(shortcut(picked)[0], d, picked, e.target);
       action = { Op: op, ID: id };
       const label = `<label>设备备注<input name="Label" maxlength="30" value="${esc(d?.Label || "")}" placeholder="例如：书房电脑" ></label>`;
+      if(op==="probe"||op==="tools"){
+        return op==="tools"?connectionTools(d,picked):probe(d,picked,chosen(d));
+      }
+      if(op==="organize"){
+        const names=[...new Set(state.Devices.map(x=>x.Group).filter(Boolean))];
+        return openForm("分组与置顶",`<p>${name(d)}</p><label>设备分组<input name="Group" list="groups" placeholder="例如：公司，留空则不分组" value="${esc(d.Group||"")}"></label>
+          <datalist id="groups">${names.map(g=>`<option value="${esc(g)}"></option>`).join("")}</datalist>
+          <label><input type="checkbox" name="Favorite" ${d.Favorite?"checked":""}> 置顶设备</label>`,"保存分组");
+      }
+      if(op==="address"){
+        openForm("修改独立地址",`<p>${name(d)} · 当前 ${esc(d.Loopback||"未分配")}。改完后这台设备的连接地址都会变，保存过的快捷方式和密码要重新设置。</p>
+          <label>独立地址<input name="Loopback" value="${esc(d.Loopback||"")}" id="loopback" autocomplete="off" placeholder="留空重新随机分配"></label>
+          <div class="bar"><small>地址池 ${esc(poolDefaults().Pool)}</small><button type="button" id="rerollAddress">重新随机</button></div>`,"保存地址");
+        $("rerollAddress").onclick=()=>{$("loopback").value="";$("loopback").focus()};return;
+      }
       if (op === "add")
         return openForm(
           "添加设备",
-          "<p>保存时自动生成设备 ID。备注可选，之后也可以修改或清空。</p>" +
+          "" +
             label +
-            '<label><input name="LAN" type="checkbox"> 这台设备是局域网管理端（可访问全部被控设备）</label><p>远程电脑、手机等被控设备请勿勾选。勾选后不能发布服务，且只能从本机或指定内网接入。</p>',
+            '<label><input name="LAN" type="checkbox"> 这是管理端，用来连接其他设备</label><p>要被远程控制的电脑和手机不要勾选。管理端可以访问全部设备，只能从管理网段接入。以后可以在设备详情里切换。</p>',
           "保存设备",
         );
-      if (op === "rename") return openForm("修改备注", label, "保存");
-      if (op === "device") {
-        const fixed = d.Disabled || d.Services.length > 0;
-        openForm(
-          "编辑设备 · " + d.ID,
-          label +
-            `<label for="role">设备角色</label><select id="role" ${fixed ? "disabled" : ""}><option value="client">被控端</option><option value="lan">局域网管理端</option></select><p>${fixed ? "切换角色前需启用设备且不发布任何服务。" : "设为管理端后可访问全部服务。角色变更会断开连接、清除相关规则并恢复默认客户端设置。"}</p><p id="roleChange" class="err"></p>`,
-          "保存设备",
-        );
-        $("role").value = d.LAN ? "lan" : "client";
-        action.LAN = d.LAN;
-        $("role").onchange = () => {
-          action.LAN = $("role").value === "lan";
-          $("save").textContent =
-            action.LAN === d.LAN ? "保存设备" : "确认切换角色";
-          $("roleChange").textContent =
-            action.LAN === d.LAN ? "" : "切换后若接入地址不同，需重新导出。";
-        };
-        return;
-      }
+      if (op === "device") return openForm("编辑设备", label, "保存设备");
       if (op === "config") {
         const previousKey = key,
           previousAction = action;
@@ -1326,8 +1092,8 @@
             return;
           action.Revision = doc.Revision;
           openForm(
-            "编辑 frpc.toml · " + (d.Label || d.ID),
-            `<p>只影响 ${esc(id)}。保存后重新导出并替换客户端文件，重启 frpc 生效。</p>
+            "接入参数：" + (d.Label || d.ID),
+            `<p>只影响这台设备。保存后要重新导出，替换客户端里的配置并重启。</p>
  <div class="bar"><label for="toml">连接参数</label><button type="button" class="quiet" id="restoreClient">恢复默认</button></div>
  <textarea name="Text" id="toml" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off" required maxlength="1500" rows="6" aria-describedby="clientHelp"></textarea>
  <p id="clientHelp">保存后固定这五项，不再跟随系统设置。只保存参数值，不保留注释。超时单位为秒。</p>
@@ -1360,25 +1126,24 @@
         if (prior) action.Previous = arg;
 
         openForm(
-          prior ? "编辑服务 · " + id : id ? "添加服务 · " + id : "添加服务",
+          (prior ? "编辑服务" : "添加服务") + (d ? "：" + (d.Label || d.ID) : ""),
           (id
             ? ""
-            : `<label for="owner">被控设备</label><select id="owner" name="ID" required>${state.Devices.filter(
-                (x) => !x.Disabled && !x.LAN,
+            : `<label for="owner">提供服务的设备</label><select id="owner" name="ID" required>${state.Devices.filter(
+                (x) => !x.Disabled,
               )
                 .map(
                   (x) =>
-                    `<option value="${esc(x.ID)}">${name(x)} / ${esc(x.ID)}</option>`,
+                    `<option value="${esc(x.ID)}">${name(x)}</option>`,
                 )
                 .join("")}</select>`) +
             `<label for="protocol">协议类型</label><select name="Protocol" id="protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="tcp+udp">TCP + UDP</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="ws">WebSocket</option><option value="wss">WebSocket TLS</option></select>
           <p id="tunnel"></p>` +
-            idInput("Service", "服务标识", "例如：service-1") +
-            `<label>被控设备的服务端口<input type="number" min="1" max="65535" name="Port" required placeholder="1–65535"></label>
-          <p>填写该设备上实际监听的端口。不同设备可以相同，不是 FRP 接入端口。</p>
-          <div class="bar"><label for="bindPort">访问端本地端口（可选）</label><button class="quiet" type="button" id="randomBind">${prior ? "重新随机" : "使用随机端口"}</button></div><input id="bindPort" type="number" min="1" max="65535" name="Bind" placeholder="留空，保存时自动分配" aria-describedby="route">
+            idInput("Service", "服务名（汉字或小写字母开头）", "例如：rdp、卡券网页") +
+            `<label>设备上的端口<input type="number" min="1" max="65535" name="Port" required placeholder="例如：远程桌面填 3389"></label>
+          <div class="bar"><label for="bindPort">连接端口（可选）</label><button class="quiet" type="button" id="randomBind">${prior ? "重新随机" : "使用随机端口"}</button></div><input id="bindPort" type="number" min="1" max="65535" name="Bind" placeholder="留空则自动分配" aria-describedby="route">
           <p id="route" aria-live="polite"></p>
-          <p>保存后立即下发，管理端可直接访问。不在路由器上开放服务端口。</p>`,
+          <p>保存后立即生效，不用重启客户端。</p>`,
           "保存服务",
         );
         const form = $("edit").elements;
@@ -1409,8 +1174,8 @@
               form.Protocol.value !== prior.Protocol;
             notice.className = "";
             notice.textContent = change
-              ? "保存后立即下发，正在使用此服务的连接会断开，访问规则保留。"
-              : "保存后立即下发。更换访问端口时，访问端请改连新端口。";
+              ? "保存后立即生效，正在使用的连接会断开，互访规则保留。"
+              : "保存后立即生效。换了连接端口，要改用新地址连接。";
             $("save").textContent = "保存修改";
           };
           $("fields").oninput = effect;
@@ -1421,12 +1186,12 @@
           const proto = $("protocol").value;
           $("tunnel").textContent =
             (proto === "tcp+udp"
-              ? "STCP + SUDP · 共用端口，统一授权"
+              ? "TCP 和 UDP 共用一个端口，权限一起管理。"
               : proto === "udp"
-                ? "SUDP · 私密 UDP 隧道"
-                : "STCP · 私密 TCP 隧道") +
+                ? "UDP 只能确认已注册，不能自动检测是否连通。"
+                : "") +
             (["https", "http", "ws", "wss"].includes(proto)
-              ? "。透明转发，不改写域名、Host 或证书。"
+              ? "原样转发，不改写域名和证书。"
               : "");
           const b = form.Bind.value,
             p = form.Port.value;
@@ -1441,17 +1206,17 @@
             ),
           );
           form.Bind.setCustomValidity(
-            conflict ? "该访问端本地端口已被同协议服务使用" : "",
+            conflict ? "这个连接端口已被其他服务使用" : "",
           );
           $("randomBind").disabled = !b;
           $("route").textContent = !b
-            ? `保存时随机分配 20000–29999 内的端口，之后保持固定。${p ? ` → ${id || $("owner").value}:${p}` : ""}`
+            ? `自动从 ${poolDefaults().MinPort}–${poolDefaults().MaxPort} 分配一个，之后不变。`
             : conflict
-              ? "该访问端本地端口已被同协议服务使用，请换一个。"
+              ? "这个连接端口已被其他服务使用，请换一个。"
               : b && p
-                ? `访问端 ${["http", "https", "ws", "wss"].includes(proto) ? proto + "://" : ""}127.0.0.1:${b} → ${id || $("owner").value}:${p}` +
+                ? `连接 ${find(id || $("owner").value)?.Loopback || "待分配"}:${b}，到达设备的 ${p} 端口` +
                   (Number(b) < 1024 ? "（部分系统的低端口需要额外权限）" : "")
-                : "请填写被控设备的服务端口。";
+                : "请填写设备上的端口。";
         };
         $("protocol").onchange = preview;
         if (!id) $("owner").onchange = preview;
@@ -1467,10 +1232,10 @@
       }
       if (op === "grant") {
         const D = state.Devices.filter((x) => !x.Disabled && !x.LAN);
-        if (D.length < 2) return say("至少需要两台启用的被控设备；管理端访问不用加规则");
+        if (!D.length) return say("没有启用的被控设备。管理端访问不用加规则。");
         openForm(
-          "放行被控设备互访",
-          `<label for="from">来源设备</label><select id="from" name="From">${D.map((x) => `<option value="${esc(x.ID)}">${name(x)} / ${esc(x.ID)}</option>`).join("")}</select><label for="target">目标设备与服务</label><select id="target" name="Target" required></select><p id="hint"></p>`,
+          "新增互访规则",
+          `<label for="from">来源设备</label><select id="from" name="From">${D.map((x) => `<option value="${esc(x.ID)}">${name(x)}</option>`).join("")}</select><label for="target">目标设备与服务</label><select id="target" name="Target" required></select><p id="hint"></p>`,
           "确认放行",
         );
         $("from").onchange = targets;
@@ -1478,33 +1243,32 @@
         return;
       }
       if (op === "profile") {
-        openForm("导出客户端", `<p>${name(d)} · ZIP 含设备私钥，请勿分享或在多台设备上使用。</p>
+        openForm("导出客户端", `<p>${name(d)} 专用，里面有它的私钥。不要分享，也不要装到别的设备上。</p>
           <fieldset id="platformList">
-          <legend>客户端平台（可多选，含配置和证书）</legend>
+          <legend>选择平台，可多选</legend>
           ${[["Windows","Windows x64"],["Android","Android APK"],["macOS","macOS"],["Linux","Linux"]].map(([value,title])=>`<label><input type="checkbox" name="platform" value="${value}"> ${title}</label>`).join("")}
           <div class="bar"><button type="button" id="pickAll">全选</button><small id="pickCount" aria-live="polite"></small></div>
           <label class="only"><input type="checkbox" id="onlyConfig" aria-describedby="onlyHelp"> 仅配置</label>
-          <p id="onlyHelp">适合已安装客户端的设备。仅含 frpc.toml 和证书、私钥，共 4 个文件。与平台选项互斥。</p>
+          <p id="onlyHelp">已经装好客户端时用这个，只含配置和证书。</p>
           </fieldset>
-          ${location.protocol === "https:" ? '<button type="button" id="qrIssue">生成一次性配置二维码</button><div id="qrResult" aria-live="polite"></div>' : ''}`, "下载 ZIP");
-        const qr=$("qrIssue");
-        if(qr){
-          let expiry;
-          const panel=$("qrResult");
-          dialog.addEventListener("close",()=>{clearTimeout(expiry);panel.replaceChildren()},{once:true});
-          qr.onclick=async()=>{
-            const req=action;qr.disabled=true;clearTimeout(expiry);panel.textContent="正在生成…";
-            try{
-              const data=await (await api("pair",{ID:id})).json();
-              if(!dialog.open||action!==req)return;
-              const img=document.createElement("img");img.alt="两分钟内有效的设备配置二维码";
-              img.src=data.Image;img.style.cssText="display:block;width:min(100%,248px);margin:auto";
-              const hint=document.createElement("p");hint.textContent="同一管理网段扫码，2 分钟内限领一次。请确认管理证书可信，下载后在 APK 导入 ZIP。不要转发。";
-              panel.replaceChildren(img,hint);qr.textContent="重新生成二维码";
-              expiry=setTimeout(()=>panel.textContent="二维码已过期，请重新生成。",data.TTL*1000);
-            } catch(err){panel.textContent=err.message}finally{qr.disabled=false}
-          };
-        }
+          <button type="button" id="qrShow">显示配置二维码</button><div id="qrResult" aria-live="polite"></div>`, "下载 ZIP");
+        const qr=$("qrShow"), panel=$("qrResult");
+        let hide;
+        const conceal=()=>{clearTimeout(hide);panel.replaceChildren();qr.textContent="显示配置二维码"};
+        dialog.addEventListener("close",conceal,{once:true});
+        qr.onclick=async()=>{
+          if(panel.querySelector("img"))return conceal();
+          const req=action;qr.disabled=true;
+          try{
+            const data=await (await api("qr",{ID:id})).json();
+            if(!dialog.open||action!==req)return;
+            const img=document.createElement("img"), hint=document.createElement("p");
+            img.alt="设备配置二维码";img.src=data.Image;
+            hint.textContent="在安卓客户端里点「扫码导入」，手机在任何网络都可以。码里有这台设备的私钥，不要截图或转发；万一泄露，重置身份即可作废。2 分钟后自动隐藏。";
+            panel.replaceChildren(img,hint);qr.textContent="隐藏二维码";
+            clearTimeout(hide);hide=setTimeout(conceal,120000);
+          }catch(err){panel.textContent=err.message}finally{qr.disabled=false}
+        };
         const boxes = [...$("platformList").querySelectorAll('[name="platform"]')], only = $("onlyConfig");
         const update = (e) => {
           if (e?.target === only) boxes.forEach(b => b.checked = false);
@@ -1526,28 +1290,31 @@
         return;
       }
       if (op === "revoke") action = { Op: op, From: id, Target: arg };
-      if (op === "drop") action.Service = arg;
+      if (["drop","pause","resume"].includes(op)) action.Service = arg;
       const [verb, msg] = {
-        kick: ["断开连接", `断开 ${d.Label || id}（${id}）的当前连接，正在使用的服务会中断。客户端可能自动重连。如需阻止重连，请停用设备。`],
-        resetidentity: ["重置身份", `重置 ${d.Label || id}（${id}）的身份将断开连接，旧证书和配置包将失效。此操作不可撤销，必须重新导出配置并替换或重新导入后才能接入。`],
-        publisher: [
-          "转换",
-          `将 ${id} 从管理端改为被控端，保留证书，不再能访问其他设备，当前连接将断开。若接入地址不同需重新导出。`,
-        ],
-        revoke: ["撤销", `断开 ${id} → ${arg} 的连接，其他方向不受影响。`],
-        remove: ["删除", `永久删除 ${id}，吊销设备证书并清除相关授权。`],
-        drop: ["移除", `移除 ${id}.${arg} 并删除相关规则，立即生效。`],
+        kick: ["断开连接", `断开 ${d.Label || id} 的当前连接，正在用的服务会中断。客户端可能自动重连，要阻止它请停用设备。`],
+        resetidentity: ["重置身份", `重置 ${d.Label || id} 的身份会断开连接，旧证书和配置包立即失效，不能撤销。之后必须重新导出配置并装到设备上才能接入。`],
+        promote: ["设为管理端", `${nice(id)} 将可以访问其他全部设备。它自己的服务、地址和正在用的连接都不受影响，不用重新导出。管理端只能从管理网段接入。` +
+          (state.Rules.some((r) => r.From === id) ? "它原有的访问规则不再需要，会一起清除。" : "")],
+        demote: ["降为被控端", `${nice(id)} 将不能再访问其他设备，它正在访问别人的连接会断开。它自己的服务和地址不变，别人照常能连。` +
+          (state.Devices.some((x) => x.LAN && !x.Disabled && x.ID !== id) ? "" : "这是唯一的管理端，降级后没有设备能访问全部设备。")],
+        revoke: ["撤销", `${nice(id)} 将不能再访问 ${nice(arg)}，正在用的连接会断开。`],
+        remove: ["删除", `永久删除 ${nice(id)}，它的证书、服务和互访规则一起清除，不能恢复。`],
+        pause:["暂停",`暂停 ${nice(id)} 的 ${arg}，当前连接会断开。地址、端口和规则都保留，随时可以恢复。`],
+        resume:["恢复",`恢复 ${nice(id)} 的 ${arg}，原来的地址和规则继续有效。`],
+        drop: ["移除", `移除 ${nice(id)} 的 ${arg}，相关互访规则一起删除，立即生效。`],
         disable: [
           "停用",
-          `断开 ${id}，暂停它的服务和访问。规则保留。`,
+          `断开 ${nice(id)}，它的服务和访问全部停止。设置和规则保留。`,
         ],
-        enable: ["启用", `允许 ${id} 重新接入，原有规则继续有效。`],
+        enable: ["启用", `允许 ${nice(id)} 重新接入，原来的规则继续有效。`],
       }[op];
-      openForm(verb + "确认", "<p>" + esc(msg) + "</p>", "确认" + verb);
+      openForm(verb + "？", "<p>" + esc(msg) + "</p>", "确认" + verb);
     };
     $("cancel").onclick = () => dialog.close();
     $("edit").onsubmit = async (e) => {
       e.preventDefault();
+      if(action.Op==="tools")return;
       if (action.Op === "profile") {
         const req = action, platforms = new FormData(e.target).getAll("platform");
         const only = $("onlyConfig").checked;
@@ -1576,14 +1343,28 @@
       const body = { ...action, ...Object.fromEntries(new FormData(e.target)) };
       for (const k of ["Port", "Bind"])
         if (k in body) body[k] = Number(body[k]);
+      if(body.Op==="organize"){body.Favorite=body.Favorite==="on";body.Group=body.Group.trim()}
+      if(body.Op==="address"){
+        body.Loopback=body.Loopback.trim();
+        if(body.Loopback&&!validAddress(body.Loopback)){$("invalid").textContent="请输入池内地址（末段为 1–254），或留空重新分配。";return}
+      }
       if (body.LAN === "on") body.LAN = true;
       $("save").disabled = true;
       try {
+        const known = new Set(state.Devices.map((x) => x.ID));
         await api("edit", body);
-        if (body.Op === "service") showTab(1, false);
+        if(["pause","resume","address","update","drop"].includes(body.Op))probes.clear();
+        if (body.Op === "service") showTab(0, false);
         if (body.Op === "grant") $("ruleSearch").value = "";
         dialog.close();
+        if (body.Op === "remove") detail.close();
         await load();
+        if (body.Op === "add" && state) {
+          // Continue where a new device needs work next: export its client.
+          detailId = state.Devices.find((x) => !known.has(x.ID))?.ID || "";
+          renderDetail();
+          return say("设备已添加，下一步导出客户端");
+        }
         if (
           (body.Op === "service" || body.Op === "update") &&
           body.Bind === 0 &&
@@ -1595,7 +1376,7 @@
           );
           if (result)
             return say(
-              `已分配 127.0.0.1:${result.Bind}，已下发`,
+              `已分配 ${result.Loopback}:${result.Bind}`,
             );
         }
         say(
@@ -1604,9 +1385,10 @@
             resetidentity: "身份已重置，请重新导出并替换配置",
             config: "配置已保存，请重新导出",
             resetconfig: "已恢复跟随系统设置，请重新导出",
-            update: "服务已修改并下发",
-            publisher: "已改为被控端，请添加服务",
-            service: "服务已添加并下发",
+            update: "服务已修改",
+            promote: "已设为管理端",
+            demote: "已降为被控端",
+            service: "服务已添加",
             grant: "已放行，立即生效",
             revoke: "已撤销，立即生效",
           }[body.Op] || "设置已保存",

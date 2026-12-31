@@ -20,6 +20,7 @@ type managedSnapshot struct {
 }
 
 type managedState struct {
+	probing bool
 	mu      sync.Mutex
 	current *managedSnapshot
 	wake    chan struct{}

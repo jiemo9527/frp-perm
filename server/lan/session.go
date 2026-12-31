@@ -91,6 +91,7 @@ func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key str
 				return false
 			}
 		}
+		appendEvent(filepath.Dir(s.path), event{Kind: "logout", Source: ip})
 		w.WriteHeader(204)
 		return false
 	}
@@ -107,6 +108,7 @@ func (s *sessionStore) authorize(w http.ResponseWriter, r *http.Request, key str
 		http.Error(w, "无法保存会话，请检查数据目录", 503)
 		return false
 	}
+	appendEvent(filepath.Dir(s.path), event{Kind: "login", Source: ip})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"Session": id, "Expires": until.UnixMilli()})
 	return false

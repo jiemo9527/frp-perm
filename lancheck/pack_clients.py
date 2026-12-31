@@ -6,7 +6,7 @@ raw=exe.read_bytes();off=struct.unpack_from('<I',raw,60)[0]
 if raw[:2]!=b'MZ' or raw[off:off+6]!=b'PE\x00\x00\x64\x86':raise ValueError('expected Windows amd64 PE')
 # A stock frpc cannot log in here, so make sure the bundled one understands pushed tunnels.
 if b'managed publish: ' not in raw:raise ValueError('build ./cmd/frpc first')
-if sys.platform=='win32' and subprocess.check_output([exe,'-v']).strip()!=b'0.73.0-perm.2':raise ValueError('unexpected frpc version')
+if sys.platform=='win32' and subprocess.check_output([exe,'-v']).strip()!=b'0.73.0-perm.5':raise ValueError('unexpected frpc version')
 common="""$ErrorActionPreference='Stop'; $dir=(Get-Location).ProviderPath; $exe=[IO.Path]::Combine($dir,'frpc.exe'); $running=@(Get-Process -Name frpc -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }); """
 start="""if($running.Count){Write-Host 'FRPC already running in this folder.';exit 0}; & $exe verify -c frpc.toml; if($LASTEXITCODE -ne 0){exit 1}; $log=[IO.Path]::Combine($dir,'frpc.log'); function Lines{@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)}; $n=(Lines).Count; $p=Start-Process -FilePath $exe -ArgumentList '-c','frpc.toml' -WorkingDirectory $dir -WindowStyle Hidden -PassThru; for($i=0;$i -lt 48;$i++){Start-Sleep -Milliseconds 250; $all=Lines; if($all.Count -lt $n){$n=0}; $new=@($all | Select-Object -Skip $n); if($p.HasExited){$new | Select-Object -Last 6 | Write-Host; Write-Host 'FRPC stopped. Details: frpc.log';exit 1}; if($new -match 'login to server success'){Write-Host 'FRPC connected, running in background.';exit 0}}; Write-Host 'FRPC is running in background. Details: frpc.log'"""
 stop="""foreach($p in $running){if(!$p.HasExited -and $p.Path -eq $exe){$p.Kill();if(!$p.WaitForExit(5000)){throw 'Failed to stop FRPC'}}};Write-Host 'FRPC stopped in this folder.'"""
@@ -33,19 +33,19 @@ if '--build' in sys.argv:
     for dest,name in targets.items():
         system,arch=name.removesuffix('.exe').split('-')
         subprocess.run([os.environ.get('GO','go'),'build','-tags=noweb','-trimpath','-buildvcs=false','-ldflags=-s -w','-o','bin/clients/'+name,'./cmd/frpc'],cwd=root,check=True,env=dict(os.environ,CGO_ENABLED='0',GOOS=system,GOARCH=arch,GOARM='7'))
-notes="""FRP LAN · 多平台客户端 0.73.0-perm.2。只能使用本包内的客户端，官方 frpc 无法接入。
+notes="""FRP LAN · 多平台客户端 0.73.0-perm.5。只能使用本包内的客户端，官方 frpc 无法接入。
 本包只属于一个设备。请完整解压到独立的本地目录，切勿把同一设备私钥复制到其他设备。
 根目录：frpc.toml、client.crt、client.key、ca.crt。保留相对目录结构。只更新配置时可单独取这四个文件。
 
 Windows x64：整个 Windows 文件夹可以单独复制运行。双击其中的「启动.cmd」「停止.cmd」。客户端在后台运行，没有窗口，日志在同目录的 frpc.log。停止只针对本目录。
 macOS：打开 macOS 目录的「启动.command」；也可在解压根目录运行 sh macOS/启动.command。适用于 Apple Silicon、Intel。未公证；若系统拦截，在「隐私与安全性」中允许。
 Linux：在解压根目录运行 sh Linux/start.sh 。支持 x86_64、ARM64、ARMv7。
-Android 10+（ARM64）：安装 Android/FRP-WADB.apk，在应用中直接导入整个 ZIP，确认接入地址后手动启动。请勿安装来历不明的 APK。
+Android 10+（ARM64）：安装 Android/FRP-WADB.apk，在应用中扫描面板上的配置二维码，或直接导入整个 ZIP，确认接入地址后手动启动。请勿安装来历不明的 APK。
 手机先打开无线调试，在面板给它添加一个 TCP 服务，端口填无线调试的连接端口（不是配对端口）。以后端口变化只改面板，不用重新导出。APP 不会开启系统无线调试，也不代替 ADB 配对；使用后停止隧道并关闭调试。导出包含设备私钥，请妥善保存并删除多余副本。
 macOS、Linux 前台运行，按 Ctrl+C 停止。请勿同时启动多份。
 iPhone / iPad：目前不支持，见 iOS/导入说明.txt。
 
-每台设备只需导出一次。服务、端口和权限由服务端下发，面板修改后立即生效。管理端可访问全部被控设备，连接面板「服务」中的 127.0.0.1:端口。
+每台设备只需导出一次。服务、端口和权限由服务端下发，面板修改后立即生效。管理端可访问全部被控设备，仅连接面板「服务」中的 127.20.x.x:访问端口。
 客户端校验与登录是两件事。无法连接时检查网络、接入地址、授权及客户端日志。
 """
 ios="""iPhone / iPad · 目前不支持。
@@ -70,6 +70,10 @@ exec "$exe" -c frpc.toml
 """
 out=Path(sys.argv[1]) if len(sys.argv)>1 else exe.parent/'frpc-all.zip'
 apk=root/'bin/FRP-WADB.apk'
+# The APK is built separately, a stale engine logs in but never receives access entries.
+if b'0.73.0-perm.5' not in (root/'bin/clients/android-arm64').read_bytes():raise ValueError('unexpected Android core')
+for name in targets.values():
+    if b'0.73.0-perm.5' not in (root/'bin/clients'/name).read_bytes():raise ValueError('outdated client: '+name)
 with zipfile.ZipFile(apk) as app:
     assert app.testzip() is None and app.read('lib/arm64-v8a/libfrpc.so')==(root/'bin/clients/android-arm64').read_bytes()
     assert not any(n.endswith(('.key','.toml','.p12','.crt','.jks')) for n in app.namelist())

@@ -99,8 +99,8 @@ func TestServiceAndBlockedTarget(t *testing.T) {
 	}
 	svc.ID = "home"
 	svc.Bind++
-	if g.Apply(svc) == nil {
-		t.Fatal("LAN manager cannot be exported")
+	if err := g.Apply(svc); err != nil || g.st.Allowed("phone", "home.rdp") {
+		t.Fatal("a manager may publish, isolated by default", err)
 	}
 	svc.ID = "phone"
 	svc.Bind--

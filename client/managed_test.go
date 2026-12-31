@@ -11,7 +11,7 @@ func TestManagedConfigs(t *testing.T) {
 	common := &v1.ClientCommonConfig{User: "home"}
 	p, v, err := managedConfigs(common, &msg.ManagedConfig{
 		Publish: []msg.ManagedPublish{{Name: "rdp", Type: "stcp", Secret: "s", Port: 3389}},
-		Visit:   []msg.ManagedVisit{{Owner: "pc", Name: "rdp.udp", Type: "sudp", Secret: "s", Bind: 23389}},
+		Visit:   []msg.ManagedVisit{{Owner: "pc", Name: "rdp.udp", Type: "sudp", Secret: "s", Bind: 23389, Loopback: "127.20.0.2", LocalPort: 23389}},
 	})
 	if err != nil || len(p) != 1 || len(v) != 1 {
 		t.Fatal(err)
@@ -19,7 +19,7 @@ func TestManagedConfigs(t *testing.T) {
 	if b := p[0].GetBaseConfig(); b.Name != "rdp" || b.LocalIP != "127.0.0.1" || b.LocalPort != 3389 {
 		t.Fatal(b)
 	}
-	if b := v[0].GetBaseConfig(); b.ServerName != "rdp.udp" || b.ServerUser != "pc" || b.BindAddr != "127.0.0.1" || b.BindPort != 23389 {
+	if b := v[0].GetBaseConfig(); b.ServerName != "rdp.udp" || b.ServerUser != "pc" || b.BindAddr != "127.20.0.2" || b.BindPort != 23389 {
 		t.Fatal(b)
 	}
 	for _, bad := range []*msg.ManagedConfig{

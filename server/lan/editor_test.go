@@ -114,8 +114,8 @@ func TestEditExisting(t *testing.T) {
 	if g.st.Devices["pc"].Label != "电脑" || g.st.Devices["pc"].Cert != old.Cert || len(g.st.Rules) != 1 {
 		t.Fatal("rename changed identity or grants")
 	}
-	if testEdit(t, g, `{"Op":"device","ID":"pc","LAN":true}`) == nil {
-		t.Fatal("services lost on role edit")
+	if err = testEdit(t, g, `{"Op":"device","ID":"pc","Label":"电脑","LAN":true}`); err != nil || g.st.Devices["pc"].LAN {
+		t.Fatal("a label edit must not change the role")
 	}
 	raw := `{"Op":"update","ID":"pc","Previous":"old","Service":"old","Protocol":"tcp","Port":6000,"Bind":16002}`
 	if testEdit(t, g, raw) == nil || len(g.st.Rules) != 1 {
@@ -144,10 +144,10 @@ func TestEditExisting(t *testing.T) {
 	if testEdit(t, g, raw) == nil {
 		t.Fatal("stale edit")
 	}
-	if err = testEdit(t, g, `{"Op":"device","ID":"home","Label":"desktop","LAN":false}`); err != nil || g.st.Devices["home"].LAN {
+	if err = testEdit(t, g, `{"Op":"demote","ID":"home"}`); err != nil || g.st.Devices["home"].LAN {
 		t.Fatal("switch to publisher")
 	}
-	if err = testEdit(t, g, `{"Op":"device","ID":"home","Label":"desktop","LAN":true}`); err != nil || !g.st.Devices["home"].LAN {
+	if err = testEdit(t, g, `{"Op":"promote","ID":"home"}`); err != nil || !g.st.Devices["home"].LAN {
 		t.Fatal("switch to manager")
 	}
 }

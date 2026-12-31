@@ -17,9 +17,9 @@ def retry(fn):
         except OSError: pass
         time.sleep(.15)
     raise AssertionError('condition not reached: '+str(fn))
-def echo(port):
+def echo(port,host='127.0.0.1'):
     try:
-        with socket.create_connection(('127.0.0.1',port),timeout=1.5) as c:
+        with socket.create_connection((host,port),timeout=1.5) as c:
             c.sendall(b'check');return c.recv(5)==b'check'
     except OSError:return False
 
@@ -61,13 +61,19 @@ def main(server,client):
             if tls:
                 ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(root/'server.crt',root/'server.key');srv.socket=ctx.wrap_socket(srv.socket,server_side=True)
             threading.Thread(target=srv.serve_forever,daemon=True).start();scope.callback(srv.shutdown);return srv.server_address[1]
-        def udp(dest=a):
+        pc_ip=next(d['Loopback'] for d in json.loads(request('/api/state'))['Devices'] if d['ID']=='pc')
+        probe=lambda port:echo(port,pc_ip)
+        def udp(dest=a,host=pc_ip):
             try:
                 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
-                    s.settimeout(1);data=os.urandom(22);s.sendto(data,('127.0.0.1',dest));return s.recv(100)==data
+                    s.settimeout(1);data=os.urandom(22);s.sendto(data,(host,dest));return s.recv(100)==data
             except OSError:return False
         def get(port,tls=False):
-            c=(http.client.HTTPSConnection('127.0.0.1',port,context=ssl.create_default_context(cafile=str(root/'ca.crt')),timeout=2) if tls else http.client.HTTPConnection('127.0.0.1',port,timeout=2))
+            c=http.client.HTTPConnection(pc_ip,port,timeout=2)
+            if tls:
+                ctx=ssl.create_default_context(cafile=str(root/'ca.crt'))
+                try:c.sock=ctx.wrap_socket(socket.create_connection((pc_ip,port),timeout=2),server_hostname='127.0.0.1')
+                except OSError:return False
             try:c.request('GET','/');return c.getresponse().read()==b'private http'
             except (OSError,http.client.HTTPException):return False
             finally:c.close()
@@ -88,33 +94,37 @@ def main(server,client):
         procs={id:spawn(root/id,client,'-c','frpc.toml') for id in ('pc','phone')}
         try:
             retry(lambda:all(d['Online'] for d in state()['Devices'] if d['ID']!='home'));time.sleep(.6)
-            assert not any(map(echo,(a,b,extra,dual))) and not udp(dual);print('controlled devices isolated by default')
-            edit('grant',From='phone',Target='pc.both');retry(lambda:echo(dual));retry(lambda:udp(dual));assert not echo(a) and not echo(b)
-            with socket.create_connection(('127.0.0.1',dual),timeout=3) as live:
+            assert not any(map(probe,(a,b,extra,dual))) and not udp(dual);print('controlled devices isolated by default')
+            edit('grant',From='phone',Target='pc.both');retry(lambda:probe(dual));retry(lambda:udp(dual));assert not probe(a) and not probe(b)
+            with socket.create_connection((pc_ip,dual),timeout=3) as live:
                 live.sendall(b'q');assert live.recv(1)==b'q'
-                edit('grant',From='phone',Target='pc.echo');retry(lambda:echo(a))
+                edit('grant',From='phone',Target='pc.echo');retry(lambda:probe(a))
                 live.sendall(b'z');assert live.recv(1)==b'z';print('new rule live without restart, existing connection kept')
                 edit('revoke',From='phone',Target='pc.both')
                 try:assert not live.recv(1)
                 except ConnectionResetError:pass
-            assert not echo(dual) and not udp(dual) and echo(a);print('live revoke, TCP and UDP')
-            edit('disable',ID='phone');retry(lambda:not echo(a));edit('enable',ID='phone');retry(lambda:echo(a));print('disable and enable keep the rule')
-            edit('disable',ID='phone');retry(lambda:not echo(a))
+            assert not probe(dual) and not udp(dual) and probe(a);print('live revoke, TCP and UDP')
+            edit('disable',ID='phone');retry(lambda:not probe(a));edit('enable',ID='phone');retry(lambda:probe(a));print('disable and enable keep the rule')
+            edit('disable',ID='phone');retry(lambda:not probe(a))
             procs['phone'].terminate();procs['phone'].wait(8) # The manager uses the same loopback ports in this test.
             procs['home']=spawn(root/'home',client,'-c','frpc.toml')
-            for port in (a,extra,dual):retry(lambda:echo(port))
+            for port in (a,extra,dual):retry(lambda:probe(port))
             retry(lambda:udp(dual));retry(lambda:get(hp));retry(lambda:get(sp,True));assert not state()['Rules'] or all(r['From']!='home' for r in state()['Rules'])
             print('manager reaches TCP, UDP, HTTP, HTTPS without rules')
-            moved=free();edit('update',ID='pc',Previous='other',Service='other',Protocol='tcp',Port=svcport,Bind=moved);retry(lambda:echo(moved));assert not echo(extra);print('visitor port moved live')
+            assert pc_ip.startswith('127.20.') and not echo(dual) and not udp(dual,'127.0.0.1')
+            for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
+                with socket.socket(socket.AF_INET,kind) as s:s.bind(('127.0.0.1',dual))
+            print('Independent IP only; legacy TCP and UDP port unbound')
+            moved=free();edit('update',ID='pc',Previous='other',Service='other',Protocol='tcp',Port=svcport,Bind=moved);retry(lambda:probe(moved));assert not probe(extra);print('visitor port moved live')
             second=scope.enter_context(socketserver.ThreadingTCPServer(('127.0.0.1',0),Echo));second.daemon_threads=True
             threading.Thread(target=second.serve_forever,daemon=True).start();scope.callback(second.shutdown)
-            with socket.create_connection(('127.0.0.1',moved),timeout=3) as live:
+            with socket.create_connection((pc_ip,moved),timeout=3) as live:
                 live.sendall(b'q');assert live.recv(1)==b'q'
-                edit('update',ID='pc',Previous='other',Service='renamed',Protocol='tcp+udp',Port=second.server_address[1],Bind=moved)
+                edit('update',ID='pc',Previous='other',Service='重命名-服务',Protocol='tcp+udp',Port=second.server_address[1],Bind=moved)
                 try:assert not live.recv(1)
                 except ConnectionResetError:pass
-            retry(lambda:echo(moved));print('service renamed, new target port and protocol live, old connection closed')
-            edit('drop',ID='pc',Service='renamed');retry(lambda:not echo(moved));assert echo(a);print('removed service gone, others untouched')
+            retry(lambda:probe(moved));print('service renamed, new target port and protocol live, old connection closed')
+            edit('drop',ID='pc',Service='重命名-服务');retry(lambda:not probe(moved));assert probe(a);print('removed service gone, others untouched')
             # An unmodified frpc, or one started from an old export, must not get in.
             old=root/'old';old.mkdir()
             for f in ('ca.crt','client.crt','client.key'):(old/f).write_bytes((root/'pc'/f).read_bytes())

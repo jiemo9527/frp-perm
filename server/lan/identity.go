@@ -81,6 +81,7 @@ func Open(dir, cidr string) (*Gate, error) {
 		return nil, err
 	}
 	g := &Gate{LAN: prefix, dir: dir, sessions: map[net.Conn]string{}}
+	g.st.allocationDefaults()
 	db := filepath.Join(dir, "policy.json")
 	raw, err := os.ReadFile(db)
 	if os.IsNotExist(err) {
@@ -88,7 +89,8 @@ func Open(dir, cidr string) (*Gate, error) {
 		if e != nil {
 			return nil, e
 		}
-		g.st = State{Devices: map[string]Device{}, CA: cert, CAKey: key}
+		g.st.Devices = map[string]Device{}
+		g.st.CA, g.st.CAKey = cert, key
 		raw, e = json.Marshal(g.st)
 		if e != nil {
 			return nil, e
@@ -117,6 +119,19 @@ func Open(dir, cidr string) (*Gate, error) {
 		return nil, err
 	}
 	g.renewErrors = make(map[string]string)
+	changed, err := g.st.assignLoopbacks()
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		data, err := json.MarshalIndent(g.st, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err = atomicSave(db, data); err != nil {
+			return nil, err
+		}
+	}
 	g.initTrafficLocked()
 	return g, nil
 }
@@ -177,5 +192,5 @@ func (g *Gate) Publish(id, name, kind, key string) bool {
 	d, found := g.st.Devices[id]
 	owner, _, _ := strings.Cut(name, ".")
 	_, ch, ok := g.st.resolve(name)
-	return found && !d.Disabled && !d.LAN && ok && kind == ch.kind && owner == id && key != "" && ch.secret == key
+	return found && !d.Disabled && ok && kind == ch.kind && owner == id && key != "" && ch.secret == key
 }

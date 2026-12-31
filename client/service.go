@@ -394,6 +394,8 @@ func loginCommon(cfg *v1.ClientCommonConfig) *v1.ClientCommonConfig {
 	login := *cfg
 	login.Metadatas = maps.Clone(cfg.Metadatas)
 	login.Metadatas["perm_report"] = "1"
+	login.Metadatas["perm_loopback"] = "2"
+	login.Metadatas["perm_probe"] = "1"
 	return &login
 }
 

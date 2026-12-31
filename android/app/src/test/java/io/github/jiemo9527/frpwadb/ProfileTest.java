@@ -26,6 +26,32 @@ public class ProfileTest {
   assertEquals(old.ca,next.ca);assertEquals(old.client("127.0.0.1"),next.client("127.0.0.1"));
   assertThrows(IOException.class,()->old.renew(old.key));
  }
+ static byte[] packed(byte[]... fields)throws Exception{
+  ByteArrayOutputStream b=new ByteArrayOutputStream();Deflater d=new Deflater(9,true);
+  try(DataOutputStream o=new DataOutputStream(new DeflaterOutputStream(b,d))){for(byte[] f:fields){o.writeShort(f.length);o.write(f);}}return b.toByteArray();
+ }
+ static String code(byte[] b){
+  String a="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";StringBuilder s=new StringBuilder("FRP1:");
+  for(int i=0;i<b.length;i+=2){boolean two=i+1<b.length;int n=two?(b[i]&255)<<8|b[i+1]&255:b[i]&255;s.append(a.charAt(n%45)).append(a.charAt(n/45%45));if(two)s.append(a.charAt(n/2025));}
+  return s.toString();
+ }
+ static byte[][] identity(String host){byte[] t=new byte[32];Arrays.fill(t,(byte)0xab);byte[] der=new byte[150];Arrays.fill(der,(byte)7);
+  return new byte[][]{"dev-phone".getBytes(),host.getBytes(),"6000".getBytes(),t,der,der,der};}
+ @Test public void scannedIdentity()throws Exception{
+  Profile p=Profile.restore(Profile.scan(code(packed(identity("edge.example.org")))).raw);
+  assertEquals("dev-phone",p.id);assertEquals("edge.example.org",p.host);assertEquals(6000,p.port);assertEquals("ab".repeat(32),p.token);
+  assertTrue(p.key.startsWith("-----BEGIN "+"PRIVATE KEY-----\n")&&p.key.endsWith("\n-----END "+"PRIVATE KEY-----\n"));
+  for(String l:p.ca.split("\n"))assertTrue(l.length()<=64);
+ }
+ @Test public void rejectOtherCodes()throws Exception{
+  byte[] good=packed(identity("edge.example.org"));byte[][] six=Arrays.copyOf(identity("edge.example.org"),6);
+  for(String s:new String[]{null,"","https://example.org/","FRP1:","FRP1:a","FRP1:0",code(Arrays.copyOf(good,good.length/2)),code(packed(six)),code(packed(identity("a\"\nb"))),code(packed(new byte[40000]))})
+   assertNotNull(s,assertThrows(IOException.class,()->Profile.scan(s)).getMessage());
+ }
+ @Test public void chineseServiceNames(){
+  Map<String,Integer> want=new LinkedHashMap<>();want.put("http-卡券",8000);want.put("无线调试",5001);
+  assertEquals(want,Profile.published("x [I] managed publish: http-卡券=127.0.0.1:8000 http-卡券.udp=127.0.0.1:8000 无线调试=127.0.0.1:5001"));
+ }
  @Test public void publishedPorts(){assertNull(Profile.published("login to server success"));assertTrue(Profile.published("[I] managed publish: none").isEmpty());
   assertEquals(Collections.singletonMap("wadb",5001),Profile.published("x [I] [abc] managed publish: wadb=127.0.0.1:5001 wadb.udp=127.0.0.1:5001"));}
 }

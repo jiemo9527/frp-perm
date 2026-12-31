@@ -10,6 +10,8 @@ import (
 )
 
 type deviceInfo struct {
+	LoopbackSupport bool
+	ProbeSupport    bool
 	TrafficInfo
 	IP, OS, Arch, Version                                          string
 	Since, Heartbeat, LastSeen, Disconnected, DuplicateAt, Expires int64
@@ -60,6 +62,8 @@ func (g *Gate) Reserve(login *msg.Login, remote, token string) error {
 	}
 	g.owners[id] = login.RunID
 	h.IP = ip
+	h.LoopbackSupport = login.Metas["perm_loopback"] == "2"
+	h.ProbeSupport = login.Metas["perm_probe"] == "1"
 	h.OS = metadata(login.Os)
 	h.Arch = metadata(login.Arch)
 	h.Version = metadata(login.Version)
@@ -79,6 +83,15 @@ func (g *Gate) Report(run string, r *msg.ManagedReport) {
 	defer g.mu.Unlock()
 	p := g.peers[run]
 	if p == nil || !p.reports || p.want == nil || r.Revision != p.want.Revision {
+		return
+	}
+	if r.ProbeID != "" || r.ProbeState != "" {
+		if j := p.probe; j != nil && j.src == p && j.request.ID == r.ProbeID && j.visit == p.want {
+			select {
+			case j.visitor <- r.ProbeState:
+			default:
+			}
+		}
 		return
 	}
 	now := time.Now()
@@ -103,6 +116,20 @@ func (g *Gate) Report(run string, r *msg.ManagedReport) {
 		}
 		h.services[s.Name] = v
 	}
+	if j := p.probe; j != nil && p == j.dst && j.publish == p.want && j.refreshSent {
+		// perm.2 sends a pending ACK before its fresh local connect result.
+		switch state := h.services[j.name]; state {
+		case "pending":
+			j.pending = true
+		case "ok", "unreachable", "publish_failed":
+			if j.pending || state == "publish_failed" {
+				select {
+				case j.health <- state:
+				default:
+				}
+			}
+		}
+	}
 	for _, s := range p.want.Visit {
 		k := s.Owner + "." + s.Name
 		v := r.Visits[k]
@@ -115,6 +142,7 @@ func (g *Gate) Report(run string, r *msg.ManagedReport) {
 			h.Sync = "pending"
 		}
 		h.Visits[k] = v
+
 	}
 	if h.Error == "" {
 		switch r.Error {
@@ -148,6 +176,10 @@ func (g *Gate) infoLocked(id string, d Device, live bool) deviceInfo {
 	h.TrafficInfo = g.trafficInfoLocked(id)
 	h.Expires = certificateExpiry(d.Cert)
 	h.RenewError = g.renewErrors[id]
+	if live && !h.LoopbackSupport && (d.LAN || len(g.st.delivery(id).Visit) > 0) {
+		h.Sync = "unsupported"
+		h.Error = "需要更新访问端以使用独立回环地址"
+	}
 	if !live {
 		h.Sync = "offline"
 		h.Visits = nil
@@ -162,10 +194,13 @@ func serviceInfo(h deviceInfo, name string, s Service, disabled bool) (string, m
 	if disabled {
 		return "disabled", channels
 	}
+	if s.Paused {
+		return "paused", channels
+	}
 	if h.Sync == "offline" {
 		return "offline", channels
 	}
-	if h.Sync == "unsupported" {
+	if h.Sync == "unsupported" && h.services == nil {
 		return "unknown", channels
 	}
 	rank := map[string]int{"registered": 0, "ok": 1, "pending": 2, "unreachable": 3, "publish_failed": 4}
@@ -182,6 +217,7 @@ func serviceInfo(h deviceInfo, name string, s Service, disabled bool) (string, m
 	return overall, channels
 }
 func (g *Gate) Monitor(ctx context.Context) {
+	g.recordEvent("start", "", "", "服务端启动")
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -193,6 +229,7 @@ func (g *Gate) Monitor(ctx context.Context) {
 		case <-ctx.Done():
 			g.mu.Lock()
 			g.sampleTrafficLocked(time.Now())
+			g.closeHistoryLocked()
 			g.flushTrafficLocked()
 			g.mu.Unlock()
 			return

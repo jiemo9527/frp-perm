@@ -9,10 +9,13 @@ import (
 )
 
 type peer struct {
+	probe          *probeJob
+	lastProbe      time.Time
 	id, run        string
 	wake           chan struct{}
 	done           chan struct{}
 	reports        bool
+	aliases        bool
 	want           *msg.ManagedConfig
 	sent, reported time.Time
 	attempts       int
@@ -31,6 +34,7 @@ func (g *Gate) StartReserved(run, id string, reports bool, push func(*msg.Manage
 	p := &peer{id: id, run: run, reports: reports, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	g.peers[run] = p
 	h := g.historyLocked(id)
+	p.aliases = h.LoopbackSupport
 	h.Since = time.Now().Unix()
 	h.LastSeen = h.Since
 	h.Heartbeat = h.Since
@@ -44,6 +48,7 @@ func (g *Gate) StartReserved(run, id string, reports bool, push func(*msg.Manage
 		h.Sync = "unsupported"
 	}
 	p.wake <- struct{}{}
+	g.recordEvent("online", h.IP, id, "设备上线")
 	go g.feed(p, push)
 	return true
 }
@@ -64,6 +69,7 @@ func (g *Gate) dropLocked(id, reason string) {
 	}
 	delete(g.owners, id)
 	if p := g.peers[run]; p != nil {
+		g.recordEvent("offline", g.historyLocked(id).IP, id, reason)
 		close(p.done)
 		delete(g.peers, run)
 	}
@@ -90,7 +96,15 @@ func (g *Gate) feed(p *peer, push func(*msg.ManagedConfig) error) {
 			return
 		}
 		cfg := g.nextLocked(p, time.Now())
+		command := g.probeCommandLocked(p)
 		g.mu.Unlock()
+		if command != nil && (cfg == nil || command.Probe != nil) {
+			// Keep commands serialized with configuration pushes. A normal publisher
+			// retry already triggers the same health refresh.
+			if err := push(command); err != nil {
+				continue
+			}
+		}
 		if cfg == nil {
 			continue
 		}
@@ -112,6 +126,10 @@ func (g *Gate) feed(p *peer, push func(*msg.ManagedConfig) error) {
 func (g *Gate) nextLocked(p *peer, now time.Time) *msg.ManagedConfig {
 	h := g.historyLocked(p.id)
 	next := g.st.delivery(p.id)
+	// Legacy clients would silently listen on 127.0.0.1. They may still publish.
+	if !p.aliases {
+		next.Visit = nil
+	}
 	if p.reports {
 		g.offerRenewalLocked(p.id, next)
 	}
@@ -152,6 +170,10 @@ func (g *Gate) nextLocked(p *peer, now time.Time) *msg.ManagedConfig {
 		if p.attempts >= 4 && now.Sub(p.sent) < 30*time.Second {
 			return nil
 		}
+		// Resending replaces the client's snapshot, which fails a running probe.
+		if p.probe != nil {
+			return nil
+		}
 	}
 	p.attempts++
 	p.sent = now
@@ -172,12 +194,10 @@ func (s State) delivery(id string) *msg.ManagedConfig {
 	if !ok || d.Disabled {
 		return out
 	}
-	if !d.LAN {
-		for _, name := range slices.Sorted(maps.Keys(d.Services)) {
-			svc := d.Services[name]
-			for _, ch := range svc.channels(name) {
-				out.Publish = append(out.Publish, msg.ManagedPublish{Name: ch.name, Type: ch.kind, Secret: ch.secret, Port: svc.Port})
-			}
+	for _, name := range slices.Sorted(maps.Keys(d.Services)) {
+		svc := d.Services[name]
+		for _, ch := range svc.channels(name) {
+			out.Publish = append(out.Publish, msg.ManagedPublish{Name: ch.name, Type: ch.kind, Secret: ch.secret, Port: svc.Port})
 		}
 	}
 	for _, owner := range slices.Sorted(maps.Keys(s.Devices)) {
@@ -187,7 +207,7 @@ func (s State) delivery(id string) *msg.ManagedConfig {
 			}
 			svc := s.Devices[owner].Services[name]
 			for _, ch := range svc.channels(name) {
-				out.Visit = append(out.Visit, msg.ManagedVisit{Owner: owner, Name: ch.name, Type: ch.kind, Secret: ch.secret, Bind: svc.Bind})
+				out.Visit = append(out.Visit, msg.ManagedVisit{Owner: owner, Name: ch.name, Type: ch.kind, Secret: ch.secret, Bind: svc.Bind, Loopback: s.Devices[owner].Loopback, LocalPort: svc.Bind})
 			}
 		}
 	}

@@ -38,6 +38,34 @@ final class Profile {
   o.put("ca",found.get("ca.crt")).put("cert",found.get("client.crt")).put("key",found.get("client.key"));
   return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
  }
+ private static final String B45="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+ private static byte[] decode45(String s)throws IOException{
+  ByteArrayOutputStream out=new ByteArrayOutputStream();
+  for(int i=0;i<s.length();i+=3){
+   int n=0,len=Math.min(3,s.length()-i);
+   for(int j=len-1;j>=0;j--){int v=B45.indexOf(s.charAt(i+j));require(v>=0);n=n*45+v;}
+   require(len>1&&n<(len==3?65536:256));if(len==3)out.write(n>>8);out.write(n);
+  }
+  return out.toByteArray();
+ }
+ private static String armor(String kind,byte[] der){
+  return "-----BEGIN "+kind+"-----\n"+Base64.getMimeEncoder(64,new byte[]{'\n'}).encodeToString(der)+"\n-----END "+kind+"-----\n";
+ }
+ // The panel's QR code holds the whole identity, see identityCode in server/lan/qr.go.
+ static Profile scan(String code)throws Exception{
+  if(code==null||!code.startsWith("FRP1:"))throw new IOException("这不是面板的配置二维码");
+  byte[][] f=new byte[7][];
+  Inflater z=new Inflater(true);
+  try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(limit(new InflaterInputStream(new ByteArrayInputStream(decode45(code.substring(5))),z),16384)))){
+   for(int i=0;i<f.length;i++){f[i]=new byte[in.readUnsignedShort()];in.readFully(f[i]);}
+   require(in.read()==-1);
+  }catch(EOFException|ZipException e){throw new IOException("二维码内容不完整，请在面板重新显示");}finally{z.end();}
+  StringBuilder token=new StringBuilder();for(byte b:f[3])token.append(String.format(Locale.ROOT,"%02x",b));
+  JSONObject o=new JSONObject();
+  o.put("id",text(f[0])).put("host",text(f[1])).put("port",text(f[2])).put("token",token.toString());
+  o.put("ca",armor("CERTIFICATE",f[4])).put("cert",armor("CERTIFICATE",f[5])).put("key",armor("PRIVATE KEY",f[6]));
+  return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
  Profile renew(String leaf)throws Exception{
   JSONObject o=new JSONObject(text(raw));o.put("cert",leaf);
   return restore(o.toString().getBytes(StandardCharsets.UTF_8));
@@ -62,7 +90,7 @@ final class Profile {
  // "managed publish: wadb=127.0.0.1:5001 wadb.udp=127.0.0.1:5001" -> TCP ports by service name.
  static Map<String,Integer> published(String line){
   Map<String,Integer> out=new LinkedHashMap<>();int at=line.indexOf("managed publish: ");if(at<0)return null;
-  Matcher m=Pattern.compile("(?<![^ ])([a-z][a-z0-9_-]{0,30})=127\\.0\\.0\\.1:(\\d{1,5})(?= |$)").matcher(line.substring(at+17));
+  Matcher m=Pattern.compile("(?<![^ ])([^ =.]{1,62})=127\\.0\\.0\\.1:(\\d{1,5})(?= |$)").matcher(line.substring(at+17));
   while(m.find())out.put(m.group(1),Integer.parseInt(m.group(2)));return out;
  }
 }

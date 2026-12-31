@@ -6,14 +6,21 @@ import (
 )
 
 type State struct {
-	Networks     []string `json:",omitempty"`
-	Endpoint     string   `json:",omitempty"`
-	EndpointPort int      `json:",omitempty"`
-	CA, CAKey    string
-	Devices      map[string]Device
-	Rules        []Rule
+	Pool             string
+	MinPort, MaxPort int
+	RetiredLoopbacks map[string]bool `json:",omitempty"`
+	LastLoopback     uint32          `json:",omitempty"`
+	Networks         []string        `json:",omitempty"`
+	Endpoint         string          `json:",omitempty"`
+	EndpointPort     int             `json:",omitempty"`
+	CA, CAKey        string
+	Devices          map[string]Device
+	Rules            []Rule
 }
 type Device struct {
+	Group                string
+	Favorite             bool
+	Loopback             string         `json:",omitempty"`
 	PendingCert          string         `json:",omitempty"`
 	Custom               *ClientOptions `json:",omitempty"`
 	Disabled, LAN        bool
@@ -22,6 +29,7 @@ type Device struct {
 	Label                string
 }
 type Service struct {
+	Paused     bool
 	Port, Bind int
 	Key        string
 	UDPKey     string `json:",omitempty"`
@@ -53,6 +61,9 @@ const udpSuffix = ".udp" // Dots are invalid in public service IDs.
 type channelSpec struct{ name, kind, secret string }
 
 func (s Service) channels(name string) []channelSpec {
+	if s.Paused {
+		return nil
+	}
 	if s.tunnel() == "stcp+sudp" {
 		return []channelSpec{{name, "stcp", s.Key}, {name + udpSuffix, "sudp", s.UDPKey}}
 	}
@@ -84,7 +95,7 @@ func (s State) resolve(target string) (string, channelSpec, bool) {
 type Rule struct{ From, Target string }
 
 // Allowed is the whole policy: managers reach every service, other devices need a rule.
-// Managers never publish. Disabled devices neither reach nor offer anything.
+// A manager may publish services too; its role only widens what it can reach. Disabled devices neither reach nor offer anything.
 func (s State) Allowed(from, target string) bool {
 	owner, name, ok := strings.Cut(target, ".")
 	if !ok || owner == from {
@@ -92,8 +103,8 @@ func (s State) Allowed(from, target string) bool {
 	}
 	src, registered := s.Devices[from]
 	dst := s.Devices[owner]
-	_, published := dst.Services[name]
-	if !registered || !published || dst.LAN || src.Disabled || dst.Disabled {
+	svc, published := dst.Services[name]
+	if !registered || !published || svc.Paused || src.Disabled || dst.Disabled {
 		return false
 	}
 	return src.LAN || slices.Contains(s.Rules, Rule{from, target})

@@ -17,15 +17,21 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/fatedier/frp/pkg/msg"
 )
 
 var validName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
+
+// Service names may also use Chinese characters. Dots, spaces and "=" stay out:
+// they separate owner, name and channel in targets, and entries in client logs.
+var validService = regexp.MustCompile(`^[a-z\p{Han}][a-z0-9_\p{Han}-]{0,30}$`)
 
 func randomSecret() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToString(b) }
 
 type Gate struct {
 	networks     []netip.Prefix
-	tickets      map[string]ticket
 	ca           tls.Certificate
 	mu           sync.Mutex
 	st           State
@@ -38,9 +44,13 @@ type Gate struct {
 	trafficSaved time.Time
 	renewErrors  map[string]string
 	history      map[string]*deviceInfo
+	empty        map[Rule]*event // Guarded by historyMu.
 	owners       map[string]string
 }
 type Edit struct {
+	Pool, Loopback, Group                          string
+	MinPort, MaxPort                               int
+	Favorite                                       bool
 	Networks                                       []string
 	source                                         string
 	Text, Revision                                 string
@@ -71,7 +81,7 @@ func validEndpoint(s string) bool {
 
 // Select while holding the policy lock. The visitor host itself may have unrelated listeners.
 func (s State) visitorPort(target int) (int, error) {
-	const low, span = 20000, 10000
+	low, span := s.MinPort, s.MaxPort-s.MinPort+1
 	taken := map[int]bool{target: true}
 	for _, d := range s.Devices {
 		for _, v := range d.Services {
@@ -100,11 +110,18 @@ func (g *Gate) Apply(e Edit) error {
 	if err = json.Unmarshal(raw, &next); err != nil {
 		return err
 	}
-	reconnect := e.Op == "publisher"
+	next.allocationDefaults()
+	reconnect := false
 	replaced := "" // Service whose active connections still lead to the old target.
 	r := Rule{e.From, e.Target}
 	idx := slices.Index(next.Rules, r)
 	switch e.Op {
+	case "pool":
+		next.Pool = strings.TrimSpace(e.Pool)
+		next.MinPort, next.MaxPort = e.MinPort, e.MaxPort
+		if e.MinPort == 0 && e.MaxPort == 0 {
+			next.MinPort, next.MaxPort = defaultMinPort, defaultMaxPort
+		}
 	case "networks":
 		nets, err := parseNetworks(e.Networks)
 		if err != nil {
@@ -163,12 +180,41 @@ func (g *Gate) Apply(e Edit) error {
 			return errors.New("规则不存在，请刷新")
 		}
 		next.Rules = slices.Delete(next.Rules, idx, idx+1)
-	case "kick", "resetidentity", "config", "resetconfig", "device", "update", "publisher", "service", "drop", "disable", "enable", "remove", "rename":
+	case "organize", "address", "pause", "resume", "kick", "resetidentity", "config", "resetconfig", "device", "update", "promote", "demote", "service", "drop", "disable", "enable", "remove", "rename":
 		d, ok := next.Devices[e.ID]
 		if !ok {
 			return errors.New("找不到设备")
 		}
 		switch e.Op {
+		case "organize":
+			d.Group = strings.TrimSpace(e.Group)
+			if len(d.Group) > 96 || strings.IndexFunc(d.Group, unicode.IsControl) >= 0 {
+				return errors.New("分组名过长或含控制字符")
+			}
+			d.Favorite = e.Favorite
+		case "address":
+			if d.Loopback == "" {
+				return errors.New("还没有独立 IP，添加服务后会自动分配")
+			}
+			ip := strings.TrimSpace(e.Loopback)
+			if ip == d.Loopback {
+				break
+			}
+			if ip != "" {
+				pool, err := next.allocationPool()
+				if err != nil {
+					return err
+				}
+				addr, err := netip.ParseAddr(ip)
+				if err != nil || !pool.Contains(addr) || !msg.ValidLoopback(ip) {
+					return errors.New("请选择地址池内有效的独立 IP，末段不能为 0 或 255")
+				}
+				if next.reserved(addr) {
+					return errors.New("该独立 IP 已分配、保留或退役")
+				}
+			}
+			next.retire(d.Loopback)
+			d.Loopback = ip
 		case "config", "resetconfig":
 			if d.Disabled || e.Revision != next.document(e.ID, e.runtime).Revision {
 				return errors.New("配置已变更或设备停用，请重新打开编辑器")
@@ -186,26 +232,30 @@ func (g *Gate) Apply(e Edit) error {
 			if len(d.Label) > 96 {
 				return errors.New("备注过长")
 			}
-			if d.LAN != e.LAN {
-				if d.Disabled || len(d.Services) > 0 {
-					return errors.New("请先启用设备并移除已发布的服务，再切换角色")
-				}
-				d.LAN = e.LAN
-				d.Custom = nil
-				reconnect = true
-				next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID || strings.HasPrefix(r.Target, e.ID+".") })
+		case "promote":
+			if d.LAN || d.Disabled {
+				return errors.New("请选择启用的被控设备")
 			}
-		case "publisher":
-			if !d.LAN || d.Disabled {
-				return errors.New("请选择启用的管理端")
+			// Managers are only admitted from the management networks. Promoting a
+			// device that connects from elsewhere would lock it out until demoted.
+			if ip := g.historyLocked(e.ID).IP; ip != "" && !g.localLocked(netipAddr(ip)) {
+				return errors.New("这台设备从 " + ip + " 接入，不在管理网段内。管理端只能从管理网段接入，设为管理端后它会断开，改回被控端才能再连上。")
 			}
-			// A former manager cannot retain previously approved LAN-only access.
+			d.LAN = true
+			// Its outbound rules are redundant now. Rules towards its services stay.
+			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID })
+		case "demote":
+			if !d.LAN {
+				return errors.New("这台设备不是管理端")
+			}
+			// Access to other devices ends here; the stream check below closes what is open.
 			d.LAN = false
-			d.Custom = nil
-			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID || strings.HasPrefix(r.Target, e.ID+".") })
 		case "service", "update":
-			if d.LAN || d.Disabled || !validName.MatchString(e.Service) || e.Port < 1 || e.Port > 65535 || e.Bind < 0 || e.Bind > 65535 {
-				return errors.New("服务名称、设备状态或端口不合法")
+			if !validService.MatchString(e.Service) {
+				return errors.New("服务名以小写字母或汉字开头，可含汉字、小写字母、数字、下划线和短横线，最多 31 个字")
+			}
+			if d.Disabled || e.Port < 1 || e.Port > 65535 || e.Bind < 0 || e.Bind > 65535 {
+				return errors.New("设备已停用或端口不合法")
 			}
 			if e.Bind == 0 {
 				e.Bind, err = next.visitorPort(e.Port)
@@ -241,6 +291,7 @@ func (g *Gate) Apply(e Edit) error {
 				return errors.New("不支持的服务协议")
 			}
 			if e.Op == "update" {
+				svc.Paused = old.Paused
 				changed := e.Previous != e.Service || old.Port != svc.Port || old.protocol() != svc.protocol()
 				if changed {
 					replaced = e.ID + "." + e.Previous
@@ -253,6 +304,13 @@ func (g *Gate) Apply(e Edit) error {
 					}
 				}
 			}
+			d.Services[e.Service] = svc
+		case "pause", "resume":
+			svc, ok := d.Services[e.Service]
+			if !ok {
+				return errors.New("未知服务")
+			}
+			svc.Paused = e.Op == "pause"
 			d.Services[e.Service] = svc
 		case "drop":
 			if _, ok := d.Services[e.Service]; !ok {
@@ -290,12 +348,16 @@ func (g *Gate) Apply(e Edit) error {
 			d.Disabled = false
 		}
 		if e.Op == "remove" {
+			next.retire(d.Loopback)
 			delete(next.Devices, e.ID)
 		} else {
 			next.Devices[e.ID] = d
 		}
 	default:
 		return errors.New("unknown action")
+	}
+	if _, err = next.assignLoopbacks(); err != nil {
+		return err
 	}
 	raw, err = json.MarshalIndent(next, "", "  ")
 	if err != nil {
@@ -312,8 +374,7 @@ func (g *Gate) Apply(e Edit) error {
 	}
 	disconnect := reconnect || e.Op == "disable" || e.Op == "remove"
 	if disconnect {
-		delete(g.tickets, e.ID)
-		reasons := map[string]string{"kick": "管理员断开", "disable": "设备停用", "resetidentity": "凭据已重置", "device": "设备角色变更", "publisher": "设备角色变更"}
+		reasons := map[string]string{"kick": "管理员断开", "disable": "设备停用", "resetidentity": "凭据已重置", "remove": "设备已删除"}
 		g.dropLocked(e.ID, reasons[e.Op])
 	}
 	if e.Op == "resetidentity" || e.Op == "remove" {

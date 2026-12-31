@@ -32,10 +32,10 @@ func readStatus(t *testing.T, b net.Conn) *msg.ManagedReport {
 
 func TestManagedStatusVisitor(t *testing.T) {
 	_, b := managedPipe(t)
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	l, err := net.Listen("tcp4", "127.20.0.2:0")
 	require.NoError(t, err)
 	defer l.Close()
-	cfg := &msg.ManagedConfig{Revision: "a", Visit: []msg.ManagedVisit{{Owner: "pc", Name: "rdp", Type: "stcp", Secret: "s", Bind: l.Addr().(*net.TCPAddr).Port}}}
+	cfg := &msg.ManagedConfig{Revision: "a", Visit: []msg.ManagedVisit{{Owner: "pc", Name: "rdp", Type: "stcp", Secret: "s", Loopback: "127.20.0.2", LocalPort: l.Addr().(*net.TCPAddr).Port, Bind: l.Addr().(*net.TCPAddr).Port}}}
 	require.NoError(t, msg.WriteMsg(b, cfg))
 	report := readStatus(t, b)
 	require.Equal(t, "a", report.Revision)

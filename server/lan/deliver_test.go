@@ -23,7 +23,7 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 	}
 	watch := func(run, id string) func(publish, visit int) *msg.ManagedConfig {
 		ch := make(chan *msg.ManagedConfig, 20)
-		if err := g.Reserve(&msg.Login{RunID: run, User: id}, "127.0.0.1:88", g.Token(id)); err != nil {
+		if err := g.Reserve(&msg.Login{RunID: run, User: id, Metas: map[string]string{"perm_loopback": "2"}}, "127.0.0.1:88", g.Token(id)); err != nil {
 			t.Fatal(err)
 		}
 		if !g.StartReserved(run, id, true, func(c *msg.ManagedConfig) error { ch <- c; return nil }) {

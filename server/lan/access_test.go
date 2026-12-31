@@ -19,7 +19,7 @@ func TestCorrectWrongManagerRole(t *testing.T) {
 		}
 	}
 	old := g.st.Devices["test-client"]
-	if err := g.Apply(Edit{Op: "publisher", ID: "test-client"}); err != nil {
+	if err := g.Apply(Edit{Op: "demote", ID: "test-client"}); err != nil {
 		t.Fatal(err)
 	}
 	d := g.st.Devices["test-client"]
