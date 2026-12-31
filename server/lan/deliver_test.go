@@ -1,11 +1,21 @@
 package lan
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/fatedier/frp/pkg/msg"
 )
+
+func TestMirrorRDPHint(t *testing.T) {
+	s := State{Devices: map[string]Device{"manager": {LAN: true}, "pc": {Services: map[string]Service{"work": {Port: 3389}, "other": {Protocol: "rdp", Port: 3333}, "adb": {Port: 5001}}}}}
+	b, err := json.Marshal(s.delivery("manager"))
+	if err != nil || bytes.Count(b, []byte(`"rdp":true`)) != 2 {
+		t.Fatal("missing RDP hints")
+	}
+}
 
 func TestDeliveryFollowsPolicy(t *testing.T) {
 	g, err := Open(t.TempDir(), "10.85.40.0/24")
@@ -18,7 +28,7 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, e := range []Edit{{Op: "add", ID: "home", LAN: true}, {Op: "add", ID: "pc"}, {Op: "add", ID: "phone"}} {
+	for _, e := range []Edit{{Op: "add", ID: "home", LAN: true}, {Op: "add", ID: "pc"}, {Op: "add", ID: "phone", Label: "客厅 手机"}} {
 		apply(e)
 	}
 	watch := func(run, id string) func(publish, visit int) *msg.ManagedConfig {
@@ -52,9 +62,17 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 	if p := phone(1, 0).Publish[0]; p.Port != 5001 || p.Name != "wadb" {
 		t.Fatal(p)
 	}
-	key := home(0, 1).Visit[0].Secret
+	checkLabel := func(c *msg.ManagedConfig, want bool) {
+		b, err := json.Marshal(c)
+		if err != nil || bytes.Contains(b, []byte(`"label":"客厅 手机"`)) != want {
+			t.Fatal("wrong label visibility")
+		}
+	}
+	admin := home(0, 1)
+	checkLabel(admin, true)
+	key := admin.Visit[0].Secret
 	apply(Edit{Op: "grant", From: "pc", Target: "phone.wadb"})
-	pc(0, 1)
+	checkLabel(pc(0, 1), true)
 	apply(Edit{Op: "update", ID: "phone", Previous: "wadb", Service: "wadb", Protocol: "tcp", Port: 5002, Bind: 24567})
 	if p := phone(1, 0).Publish[0]; p.Port != 5002 || p.Secret == key {
 		t.Fatal("port change must be delivered with a new key")
@@ -67,7 +85,7 @@ func TestDeliveryFollowsPolicy(t *testing.T) {
 	home(0, 1)
 	pc(0, 1)
 	apply(Edit{Op: "revoke", From: "pc", Target: "phone.wadb"})
-	pc(0, 0)
+	checkLabel(pc(0, 0), false)
 	g.Offline("1", "test end")
 	g.mu.Lock()
 	defer g.mu.Unlock()

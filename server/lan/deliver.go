@@ -208,7 +208,11 @@ func (s State) delivery(id string) *msg.ManagedConfig {
 			}
 			svc := s.Devices[owner].Services[name]
 			for _, ch := range svc.channels(name) {
-				out.Visit = append(out.Visit, msg.ManagedVisit{Owner: owner, Name: ch.name, Type: ch.kind, Secret: ch.secret, Bind: svc.Bind, Loopback: s.Devices[owner].Loopback, LocalPort: svc.Bind})
+				out.Visit = append(out.Visit, msg.ManagedVisit{
+					Owner: owner, Label: s.Devices[owner].Label, Name: ch.name, Type: ch.kind,
+					RDP:    svc.protocol() == "rdp" || svc.Port == 3389,
+					Secret: ch.secret, Bind: svc.Bind, Loopback: s.Devices[owner].Loopback, LocalPort: svc.Bind,
+				})
 			}
 		}
 	}

@@ -51,6 +51,8 @@ type ManagedPublish struct {
 }
 
 type ManagedVisit struct {
+	RDP       bool   `json:"rdp,omitempty"`
+	Label     string `json:"label,omitempty"`
 	Loopback  string `json:"loopback,omitempty"`
 	LocalPort int    `json:"localPort,omitempty"`
 	Owner     string `json:"owner"`
