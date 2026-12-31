@@ -236,11 +236,6 @@ func (g *Gate) Apply(e Edit) error {
 			if d.LAN || d.Disabled {
 				return errors.New("请选择启用的被控设备")
 			}
-			// Managers are only admitted from the management networks. Promoting a
-			// device that connects from elsewhere would lock it out until demoted.
-			if ip := g.historyLocked(e.ID).IP; ip != "" && !g.localLocked(netipAddr(ip)) {
-				return errors.New("这台设备从 " + ip + " 接入，不在管理网段内。管理端只能从管理网段接入，设为管理端后它会断开，改回被控端才能再连上。")
-			}
 			d.LAN = true
 			// Its outbound rules are redundant now. Rules towards its services stay.
 			next.Rules = slices.DeleteFunc(next.Rules, func(r Rule) bool { return r.From == e.ID })
@@ -370,7 +365,6 @@ func (g *Gate) Apply(e Edit) error {
 	g.st = next
 	if e.Op == "networks" {
 		g.networks, _ = parseNetworks(next.Networks)
-		g.restrictManagersLocked()
 	}
 	disconnect := reconnect || e.Op == "disable" || e.Op == "remove"
 	if disconnect {

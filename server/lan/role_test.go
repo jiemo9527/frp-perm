@@ -107,14 +107,17 @@ func TestRoleChangeKeepsServicesAndConnections(t *testing.T) {
 	}
 }
 
-// A manager may only connect from the management networks. Promoting a device
-// that connects from elsewhere would cut it off with no way back in.
-func TestPromotionRefusesOutsideDevice(t *testing.T) {
+func TestRemotePromotionAndDemotion(t *testing.T) {
 	g := roleGate(t)
 	reserve(t, g, "pc", "198.51.100.9")
-	err := g.Apply(Edit{Op: "promote", ID: "pc"})
-	if err == nil || !strings.Contains(err.Error(), "198.51.100.9") || g.st.Devices["pc"].LAN || g.owners["pc"] == "" || len(g.st.Rules) != 2 {
-		t.Fatal("outside device", err)
+	if err := g.Apply(Edit{Op: "promote", ID: "pc"}); err != nil {
+		t.Fatal(err)
+	}
+	if !g.st.Devices["pc"].LAN || g.owners["pc"] != "run-pc" || len(g.st.Rules) != 1 || !g.st.Allowed("pc", "peer.app") {
+		t.Fatal("remote promotion lost the session or permissions")
+	}
+	if err := g.Apply(Edit{Op: "demote", ID: "pc"}); err != nil || g.st.Allowed("pc", "peer.app") || !g.st.Allowed("peer", "pc.rdp") {
+		t.Fatal("demotion must revoke access and retain inbound grants", err)
 	}
 }
 

@@ -170,7 +170,7 @@ func (g *Gate) Attach(c net.Conn) string {
 	defer g.mu.Unlock()
 	d, found := g.st.Devices[id]
 	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}))
-	if !found || d.Disabled || (d.LAN && !g.localLocked(c.RemoteAddr().String())) || (cert != d.Cert && cert != d.PendingCert) {
+	if !found || d.Disabled || (cert != d.Cert && cert != d.PendingCert) {
 		return ""
 	}
 	g.sessions[c] = id

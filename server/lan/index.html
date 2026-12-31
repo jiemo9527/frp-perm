@@ -205,13 +205,13 @@
         <div class="head"><h1>设置</h1></div>
         <div class="box">
           <form class="set" id="settingsForm">
-            <div><h2>接入地址</h2><p>被控设备用它连到服务器，写在导出的配置包里。修改后要重新导出，已有客户端不受影响。</p><p>当前导出：<code id="exportInfo"></code></p></div>
+            <div><h2>接入地址</h2><p>管理端和被控端的配置包、二维码都使用此地址。设备单独设置的接入参数优先。修改后请重新导入。</p><p>当前导出：<code id="exportInfo"></code></p></div>
             <div><label for="endpoint">域名或 IP</label><input id="endpoint" maxlength="253" required autocomplete="off" spellcheck="false">
               <label for="endpointPort">接入端口</label><input id="endpointPort" type="number" min="1" max="65535" required>
               <div class="row"><button class="primary" id="saveSettings">保存设置</button><button type="button" id="restoreSettings">填入默认值</button></div><p role="alert" class="err" id="settingsMsg"></p></div>
           </form>
           <form class="set" id="netForm">
-            <div><h2>管理网段</h2><p>只有这些内网地址能打开面板、接入管理端。保存后立即生效，请保留你现在所在的网段。</p></div>
+            <div><h2>管理网段</h2><p>只限制网页面板和管理 API，不限制客户端接入。请保留当前访问网段。</p></div>
             <div><div id="netRows"></div><div class="row"><button class="primary" id="saveNet">保存网段</button><button id="addNet" type="button">添加网段</button><button id="cancelNet" type="button" class="quiet">还原</button></div><p id="netMsg" class="err" role="alert"></p></div>
           </form>
           <form class="set" id="poolForm">
@@ -463,7 +463,7 @@
         drafting = false;
         await load();
         if (state) fillSettings();
-        say("设置已保存，新导出的被控端配置将使用此入口");
+        say("设置已保存，未单独设置的设备重新导出后将使用此入口");
       } catch (err) {
         $("settingsMsg").textContent = err.message;
       } finally {
@@ -616,7 +616,7 @@
       e.preventDefault();if(!state)return;
       const values=Array.from($("netRows").querySelectorAll("input"),n=>n.value.trim());
       if(values.join(",")===netRev)return say("网段没有变化");
-      if(!confirm("保存后立即生效。移出范围的管理端会断开，新增网段仍需凭据才能访问。确认保存？"))return;
+      if(!confirm("保存后，移出范围的地址将无法访问面板。现有设备隧道不受影响。确认保存？"))return;
       const form=$("netForm");form.querySelectorAll("button,input").forEach(n=>n.disabled=true);
       try{await api("edit",{Op:"networks",Networks:values,Revision:netRev});netDraft=false;netRev="";await load();say("管理网段已保存")}catch(err){$("netMsg").textContent=err.message}finally{form.querySelectorAll("button,input").forEach(n=>n.disabled=false)}
     };
@@ -1079,7 +1079,7 @@
           "添加设备",
           "" +
             label +
-            '<label><input name="LAN" type="checkbox"> 这是管理端，用来连接其他设备</label><p>要被远程控制的电脑和手机不要勾选。管理端可以访问全部设备，只能从管理网段接入。以后可以在设备详情里切换。</p>',
+            '<label><input name="LAN" type="checkbox"> 这是管理端，用来连接其他设备</label><p>管理端可以从外网接入，访问其他设备的全部可用服务。仅在可信设备上启用，不能凭此身份登录网页面板。</p>',
           "保存设备",
         );
       if (op === "device") return openForm("编辑设备", label, "保存设备");
@@ -1294,7 +1294,7 @@
       const [verb, msg] = {
         kick: ["断开连接", `断开 ${d.Label || id} 的当前连接，正在用的服务会中断。客户端可能自动重连，要阻止它请停用设备。`],
         resetidentity: ["重置身份", `重置 ${d.Label || id} 的身份会断开连接，旧证书和配置包立即失效，不能撤销。之后必须重新导出配置并装到设备上才能接入。`],
-        promote: ["设为管理端", `${nice(id)} 将可以访问其他全部设备。它自己的服务、地址和正在用的连接都不受影响，不用重新导出。管理端只能从管理网段接入。` +
+        promote: ["设为管理端", `${nice(id)} 将可以访问其他全部设备。它自己的服务、地址和正在用的连接都不受影响，不用重新导出。管理端可从外网接入，请确认这是可信设备。` +
           (state.Rules.some((r) => r.From === id) ? "它原有的访问规则不再需要，会一起清除。" : "")],
         demote: ["降为被控端", `${nice(id)} 将不能再访问其他设备，它正在访问别人的连接会断开。它自己的服务和地址不变，别人照常能连。` +
           (state.Devices.some((x) => x.LAN && !x.Disabled && x.ID !== id) ? "" : "这是唯一的管理端，降级后没有设备能访问全部设备。")],

@@ -53,7 +53,7 @@ func (g *Gate) Reserve(login *msg.Login, remote, token string) error {
 	defer g.mu.Unlock()
 	id := login.User
 	d, ok := g.st.Devices[id]
-	if !ok || d.Disabled || token == "" || d.Token != token || login.RunID == "" || (d.LAN && !g.localLocked(remote)) {
+	if !ok || d.Disabled || token == "" || d.Token != token || login.RunID == "" {
 		return errors.New("inactive device")
 	}
 	ip, _, _ := net.SplitHostPort(remote)

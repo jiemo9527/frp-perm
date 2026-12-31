@@ -55,16 +55,18 @@ func TestNetworkSettings(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
 	defer a.Close()
-	g.sessions[&lanConn{a, peer}] = "home"
+	session := &lanConn{a, peer}
+	g.sessions[session] = "home"
 	if req(addr, `{"Op":"networks","Networks":["10.85.40.22/32"]}`) != 204 || req(peer, "") != 403 || req(addr, "") != 200 {
 		t.Fatal("remove network")
 	}
-	b.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err = b.Read(make([]byte, 1)); err == nil || err.Error() != "EOF" {
-		t.Fatalf("not closed: %v", err)
+	if g.owners["home"] != "test" || g.sessions[session] != "home" {
+		t.Fatal("panel network change must not disconnect authenticated clients")
 	}
-	if len(g.owners) != 0 {
-		t.Fatal("stale manager")
+	b.SetReadDeadline(time.Now().Add(time.Second))
+	go func() { _, _ = a.Write([]byte{1}) }()
+	if n, err := b.Read(make([]byte, 1)); n != 1 || err != nil {
+		t.Fatal("client session was closed", err)
 	}
 	g, err = Open(dir, "10.85.40.0/24")
 	if err != nil || g.Local("10.85.40.12:3") || !g.Local(addr+":2") || !g.Local("127.0.0.1:4") {

@@ -72,10 +72,12 @@ func TestShared6000AndExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config("home") != home || !strings.Contains(config("pc"), `serverAddr = "edge.example.org"`) || !strings.Contains(config("pc"), "serverPort = 443") {
-		t.Fatal("settings lost or affected LAN manager")
+	for _, id := range []string{"home", "pc"} {
+		if !strings.Contains(config(id), `serverAddr = "edge.example.org"`) || !strings.Contains(config(id), "serverPort = 443") {
+			t.Fatal("configured endpoint missing after reload", id)
+		}
 	}
-	if err := apply("", 0); err != nil || !strings.Contains(config("pc"), "serverPort = 6000") {
+	if err := apply("", 0); err != nil || config("home") != home || !strings.Contains(config("pc"), "serverPort = 6000") {
 		t.Fatal("reset failed")
 	}
 }

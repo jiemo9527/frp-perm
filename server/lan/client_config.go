@@ -66,7 +66,7 @@ func parseClient(text string) (ClientOptions, error) {
 }
 func (st State) options(d Device, rt runtimeInfo) ClientOptions {
 	host, port := rt.DefaultHost, rt.DefaultPort
-	if !d.LAN && st.Endpoint != "" {
+	if st.Endpoint != "" {
 		host, port = st.Endpoint, st.EndpointPort
 	}
 	if d.Custom != nil {

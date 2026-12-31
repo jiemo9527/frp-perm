@@ -7,7 +7,7 @@ import (
 )
 
 // The command-line LAN constrains listener startup. The persisted list is the
-// entire source allowlist, not additions to a hidden default network.
+// panel source allowlist, not a restriction on authenticated FRP devices.
 func parseNetworks(values []string) ([]netip.Prefix, error) {
 	if len(values) == 0 || len(values) > 32 {
 		return nil, errors.New("请保留 1 至 32 个管理网段")
@@ -63,24 +63,4 @@ func (g *Gate) networksLocked() []string {
 		return []string{g.LAN.String()}
 	}
 	return g.st.Networks
-}
-func (g *Gate) restrictManagersLocked() {
-	for id := range g.owners {
-		if g.st.Devices[id].LAN && !g.localLocked(netipAddr(g.historyLocked(id).IP)) {
-			g.dropLocked(id, "来源不在管理网段")
-		}
-	}
-	for c, id := range g.sessions {
-		if g.st.Devices[id].LAN && !g.localLocked(c.RemoteAddr().String()) {
-			delete(g.sessions, c)
-			go c.Close()
-		}
-	}
-}
-func netipAddr(ip string) string {
-	a, e := netip.ParseAddr(ip)
-	if e != nil {
-		return ""
-	}
-	return netip.AddrPortFrom(a, 0).String()
 }

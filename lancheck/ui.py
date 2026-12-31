@@ -105,6 +105,7 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
         def tab(name):x=page.get_by_role('tab',name=name,exact=True);x.click();assert x.get_attribute('aria-selected')=='true';check()
         tab('连接');page.keyboard.press('End');page.locator('#settingsForm').wait_for()
         page.locator('#endpoint').fill('edge.example.org');page.locator('#endpointPort').fill('10443');tab('连接');tab('设置');assert page.locator('#endpointPort').input_value()=='10443'
+        assert '管理端和被控端' in page.locator('#settingsForm').inner_text() and '只限制网页面板' in page.locator('#netForm').inner_text()
         click('保存设置');page.get_by_text('edge.example.org:10443',exact=True).wait_for();page.reload();page.locator('#settingsForm').wait_for();assert page.locator('#endpoint').input_value()=='edge.example.org'
         nets=page.locator('#netRows input');click('添加网段');nets.last.fill('10.87.1.0/24');page.once('dialog',lambda d:d.accept());click('保存网段')
         page.locator('#toast',has_text='管理网段已保存').wait_for();page.reload();nets.nth(1).wait_for();assert nets.nth(1).input_value()=='10.87.1.0/24'
@@ -125,6 +126,16 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
             if label=='pc':page.locator('[name=LAN]').check()
             click('保存设备');saved();detail.get_by_role('heading',name=label,exact=True).wait_for();ids[label]=detail.locator('[data-op=profile]').get_attribute('data-id');shut()
         pc,phone=ids['pc'],ids['phone'];assert pc!=phone and pc!='pc'
+        act('pc','config');manager_conf=page.locator('#toml').input_value()
+        assert 'edge.example.org' in manager_conf and '10443' in manager_conf
+        click('取消');act('pc','profile')
+        page.get_by_label('Windows x64',exact=True).check()
+        with page.expect_download(timeout=20000) as mgr:click('下载 ZIP')
+        with zipfile.ZipFile(mgr.value.path()) as z:
+            for entry in ['frpc.toml','Windows/frpc.toml']:
+                conf=tomllib.loads(z.read(entry).decode())
+                assert conf['serverAddr']=='edge.example.org' and conf['serverPort']==10443
+        saved();shut();print('Manager uses the configured domain in the editor and both profiles OK')
         ipOf=lambda owner:page.evaluate('owner=>state.Devices.find(d=>d.ID===owner).Loopback',owner)
         assert ipOf(phone).startswith('127.20.') and not ipOf(pc)
         act('pc','device');fill('Label','desktop');click('保存设备');saved();shut()
