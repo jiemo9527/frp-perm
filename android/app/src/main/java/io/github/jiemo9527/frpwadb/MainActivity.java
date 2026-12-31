@@ -11,7 +11,7 @@ import java.io.*;
 public final class MainActivity extends Activity {
  private final int ink=0xff153531,green=0xff006b58,muted=0xff506962;
  private LinearLayout root; private TextView status,account,endpoint;
- private Button scan,select,toggle,clear; private Profile current;private boolean busy;
+ private Button scan,select,toggle,clear,battery; private Profile current;private boolean busy;
  private int px(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
  private GradientDrawable bg(int color,int r){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(px(r));return g;}
  private TextView text(LinearLayout box,String title,int size,int color,int top,boolean bold){
@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
   status=text(card,"未启动",18,green,0,true);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
   text(card,"设备标识",12,muted,18,false);account=text(card,"—",16,ink,3,true);
   text(card,"FRP 接入地址",12,muted,14,false);endpoint=text(card,"—",16,ink,3,false);
-  toggle=button("启动隧道",green,Color.WHITE);scan=button("扫码导入",0xffd9ece6,green);select=button("从 ZIP 文件导入",0xffe6efec,green);clear=button("移除本机配置",0xfff2f6f5,muted);
+  toggle=button("启动隧道",green,Color.WHITE);scan=button("扫码导入",0xffd9ece6,green);select=button("从 ZIP 文件导入",0xffe6efec,green);battery=button("允许后台运行",0xffe6efec,green);clear=button("移除本机配置",0xfff2f6f5,muted);
   text(root,"面板里给本机添加一个 TCP 服务，端口填无线调试的连接端口（不是配对端口）。以后端口变了，只改面板。",13,muted,14,false);
   text(root,"连接期间请保留通知。停止隧道不会关闭系统无线调试。不再使用时请在系统中关闭它。",13,muted,10,false);
   if(!TunnelService.active)TunnelService.cleanup(new File(getCacheDir(),"session"));
@@ -41,12 +41,22 @@ public final class MainActivity extends Activity {
    new AlertDialog.Builder(this).setTitle("确认允许远程调试？").setMessage("仅通过你信任的服务器使用。已获授权的管理端可以连接本机调试端口。\n\n"+current.host+":"+current.port).setNegativeButton("取消",null).setPositiveButton("启动",(d,w)->{if(!TunnelService.active)startForegroundService(new Intent(this,TunnelService.class).setAction("start"));}).show();});
   scan.setOnClickListener(v->startActivityForResult(new Intent(this,ScanActivity.class),18));
   select.setOnClickListener(v->{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");try{startActivityForResult(pick,17);}catch(ActivityNotFoundException e){note("系统未提供文件选择器");}});
+  battery.setOnClickListener(v->askBattery());
   clear.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("移除本机保存的配置？").setMessage("不会删除面板中的设备或原始导出包。").setNegativeButton("取消",null).setPositiveButton("移除",(d,w)->{if(!TunnelService.active){Vault.clear(this);current=null;TunnelService.state="未启动";refresh();}}).show());
+ }
+ private boolean unrestricted(){return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());}
+ // The system shows its own confirmation. Some builds lack it, so fall back to the full list.
+ private void askBattery(){
+  try{startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+getPackageName())));}
+  catch(ActivityNotFoundException|SecurityException e){
+   try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));note("请在列表中找到 FRP · WADB，设为不优化");}
+   catch(ActivityNotFoundException x){note("请在系统设置的电池选项里允许本应用后台运行");}
+  }
  }
  private void refresh(){boolean active=TunnelService.active;String title=busy?"正在读取配置…":current==null?"等待导入":TunnelService.state;
   if(!title.contentEquals(status.getText()))status.setText(title);
   account.setText(current==null?"未配置":current.id);endpoint.setText(current==null?"—":current.host+":"+current.port);
-  toggle.setText(active?"停止隧道":"启动隧道");toggle.setEnabled(!busy&&(active||current!=null));toggle.setAlpha(toggle.isEnabled()?1f:.45f);for(Button b:new Button[]{scan,select}){b.setEnabled(!active&&!busy);b.setAlpha(b.isEnabled()?1f:.45f);}clear.setVisibility(active||current==null||busy?View.GONE:View.VISIBLE);
+  toggle.setText(active?"停止隧道":"启动隧道");toggle.setEnabled(!busy&&(active||current!=null));toggle.setAlpha(toggle.isEnabled()?1f:.45f);for(Button b:new Button[]{scan,select}){b.setEnabled(!active&&!busy);b.setAlpha(b.isEnabled()?1f:.45f);}battery.setVisibility(unrestricted()?View.GONE:View.VISIBLE);clear.setVisibility(active||current==null||busy?View.GONE:View.VISIBLE);
  }
  private void note(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] a){super.onRequestPermissionsResult(r,p,a);if(r==91){if(a.length>0&&a[0]==0)toggle.performClick();else note("需允许通知才能提供随时停止入口");}}

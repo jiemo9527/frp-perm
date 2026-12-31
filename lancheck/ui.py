@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
 
         open_detail('desktop');assert detail.get_by_role('button',name='导出客户端',exact=True).count()==1,'expected a single export action'
         act('desktop','profile');assert page.locator('#save').is_disabled();page.keyboard.press('Escape');assert not editor.is_visible() and detail.is_visible()
-        act('desktop','profile');click('显示配置二维码');page.locator('#qrResult img').wait_for();assert '私钥' in page.locator('#qrResult').inner_text() and page.locator('#save').is_disabled();click('隐藏二维码');assert not page.locator('#qrResult img').count()
+        act('desktop','profile');click('显示配置二维码');page.locator('#qrResult img').wait_for();first=page.locator('#qrResult img').get_attribute('src');page.wait_for_timeout(700);assert page.locator('#qrResult img').get_attribute('src')!=first;assert '私钥' in page.locator('#qrResult').inner_text() and page.locator('#save').is_disabled();click('隐藏二维码');assert not page.locator('#qrResult img').count()
         page.get_by_label('Windows x64',exact=True).check();page.get_by_label('Android APK',exact=True).check()
         with page.expect_download(timeout=20000) as got:click('下载 ZIP')
         assert re.fullmatch(r'desktop_[0-9]{8}_[0-9]{6}\.zip',got.value.suggested_filename),got.value.suggested_filename
@@ -213,7 +213,7 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
         assert quick.value.suggested_filename=='desktop-2.rdp'
         menu('desktop-2','custom-1','tools');assert page.locator('[data-tool]').all_inner_texts()==['ADB 命令','SSH 命令'] and page.locator('#toolValue').input_value()=='adb connect '+addr;page.locator('[data-tool="1"]').click();assert page.locator('#toolValue').input_value()=='ssh -p {1} {0}'.format(*addr.split(':'))
         with page.expect_download() as getrdp:page.locator('#rdp').click()
-        for f in (quick,getrdp):rdp=f.value.path().read_text();assert 'full address:s:'+addr in rdp and 'password' not in rdp.lower()
+        for f in (quick,getrdp):rdp=f.value.path().read_text();assert 'full address:s:'+addr in rdp and 'redirectclipboard:i:1' in rdp and 'redirectprinters:i:1' in rdp and 'password' not in rdp.lower()
         page.locator('#cancel').click();one=svc('desktop-2','custom-1');menu('desktop-2','custom-1','pause');page.locator('#save').click();saved();one.locator('[data-op=resume]').wait_for();assert '已暂停' in one.inner_text()
         one.locator('[data-op=resume]').click();page.locator('#save').click();saved();one.locator('[data-op=resume]').wait_for(state='detached')
         print('History, persisted group filter, connection shortcuts, pause and resume OK')

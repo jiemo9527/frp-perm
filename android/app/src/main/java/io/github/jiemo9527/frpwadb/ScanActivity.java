@@ -19,6 +19,8 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
  private SurfaceView view;private FrameLayout box;private TextView hint;
  private HandlerThread thread;private Handler worker;private Session session;
  private boolean surface,resumed,asked;private volatile boolean done;
+ private final QrCode.Parts parts=new QrCode.Parts();
+ private final Runnable slow=()->{if(parts.count()==0)hint.setText("还没读到。手机离远一点，或点一下画面重新对焦");};
  // Each opening owns its camera. A slow one that outlives stop() can then never touch its successor.
  private static final class Session {
   private Camera camera;private volatile boolean closed;
@@ -28,9 +30,9 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
  @Override protected void onCreate(Bundle b){super.onCreate(b);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   box=new FrameLayout(this);box.setBackgroundColor(Color.BLACK);
-  view=new SurfaceView(this);view.getHolder().addCallback(this);box.addView(view,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+  view=new SurfaceView(this);view.getHolder().addCallback(this);view.setContentDescription("相机画面，点按重新对焦");view.setOnClickListener(v->refocus());box.addView(view,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
   LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.VERTICAL);bar.setBackgroundColor(0xcc000000);bar.setPadding(px(22),px(16),px(22),px(16));
-  hint=new TextView(this);hint.setText("在面板打开设备的「导出客户端」，显示配置二维码，对准让它占满画面宽度");hint.setTextColor(Color.WHITE);hint.setTextSize(16);
+  hint=new TextView(this);hint.setText("在面板打开设备的「导出客户端」，显示配置二维码。手机离屏幕约 20 厘米对准，保持不动");hint.setTextColor(Color.WHITE);hint.setTextSize(16);
   hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);bar.addView(hint);
   Button cancel=new Button(this);cancel.setText("取消");cancel.setOnClickListener(v->finish());bar.addView(cancel,new LinearLayout.LayoutParams(-1,-2));
   box.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -55,14 +57,21 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
   if(!surface||!resumed||done||thread!=null||checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)return;
   thread=new HandlerThread("scan");thread.start();worker=new Handler(thread.getLooper());
   final int turn=getWindowManager().getDefaultDisplay().getRotation()*90;
-  final Session s=session=new Session();worker.post(()->open(s,turn));
+  final Session s=session=new Session();worker.post(()->open(s,turn));box.postDelayed(slow,8000);
  }
  // Waits for the camera thread, so the surface is never destroyed under a running preview.
  private void stop(){
   if(thread==null)return;
+  box.removeCallbacks(slow);
   final Session s=session;s.closed=true;worker.post(s::release);thread.quitSafely();
   try{thread.join(2000);}catch(InterruptedException e){Thread.currentThread().interrupt();}
   thread=null;worker=null;session=null;
+ }
+ // Continuous focus stays locked after a manual run until it is cancelled.
+ private void refocus(){
+  final Handler w=worker;final Session s=session;if(w==null)return;
+  w.post(()->{try{if(!s.closed&&s.camera!=null){s.camera.cancelAutoFocus();s.camera.autoFocus((ok,c)->{});}}catch(RuntimeException e){/* fixed focus */}});
+  w.postDelayed(()->{try{if(!s.closed&&s.camera!=null)s.camera.cancelAutoFocus();}catch(RuntimeException e){/* fixed focus */}},2500);
  }
  private void open(Session own,int turn){
   if(own.closed)return;
@@ -76,6 +85,11 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
    if(best!=null)p.setPreviewSize(best.width,best.height);
    List<String> focus=p.getSupportedFocusModes();
    for(String m:new String[]{Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE,Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO})if(focus!=null&&focus.contains(m)){p.setFocusMode(m);break;}
+   // Main cameras cannot focus closer than about 15 cm. Zoom in so the code fills the frame from further away.
+   if(p.isZoomSupported()){List<Integer> z=p.getZoomRatios();int i=0;while(i+1<z.size()&&z.get(i+1)<=180)i++;p.setZoom(i);}
+   List<Camera.Area> centre=java.util.Collections.singletonList(new Camera.Area(new android.graphics.Rect(-400,-400,400,400),1000));
+   if(p.getMaxNumFocusAreas()>0)p.setFocusAreas(centre);
+   if(p.getMaxNumMeteringAreas()>0)p.setMeteringAreas(centre);
    camera.setParameters(p);
    final Camera.Size size=camera.getParameters().getPreviewSize();
    int angle=info.facing==Camera.CameraInfo.CAMERA_FACING_FRONT?(720-info.orientation-turn)%360:(info.orientation-turn+360)%360;
@@ -102,7 +116,10 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
   view.setLayoutParams(new FrameLayout.LayoutParams(Math.round(w*k),Math.round(h*k),Gravity.CENTER));
  }
  private void found(String text){
-  try{put(Profile.scan(text));done=true;runOnUiThread(()->{setResult(RESULT_OK);finish();});}
+  try{
+   String whole=parts.add(text);
+   if(whole==null){final String m="已读取 "+parts.count()+"/"+parts.total()+"，继续对准";runOnUiThread(()->hint.setText(m));return;}
+   put(Profile.scan(whole));done=true;runOnUiThread(()->{setResult(RESULT_OK);finish();});}
   catch(Exception e){final String m=e.getMessage();runOnUiThread(()->hint.setText(m==null?"二维码无法识别，请重新显示":m));}
  }
 }

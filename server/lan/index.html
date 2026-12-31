@@ -97,7 +97,7 @@
     #editor form>footer{margin-top:20px;display:flex;justify-content:flex-end;gap:9px}#editor .bar label{margin:0}
     #editor.configEditor{width:min(660px,calc(100vw - 20px))}#editor.configEditor .bar,#editor.configEditor details{margin-top:12px}
     #editor textarea{display:block;width:100%;margin:6px 0 10px;resize:vertical;border:1px solid var(--edge);border-radius:8px;background:#f7faf9;font:13px/1.65 var(--mono);padding:10px;color:inherit}
-    #qrResult img{display:block;width:100%;max-width:420px;margin:12px auto 8px;image-rendering:pixelated}
+    #qrResult img{display:block;max-width:100%;margin:12px auto 8px;image-rendering:pixelated}
     #platformList{border:0;padding:0;margin:14px 0;min-width:0}#platformList label{margin:0;padding:9px 6px;cursor:pointer}
     #platformList .only{border-radius:8px;background:var(--soft);margin-top:6px}
     .toolGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}
@@ -846,7 +846,7 @@
       if(kind==="adb")return copyText(`adb connect ${addr}`);
       if(kind==="ssh")return copyText(`ssh -p ${s.Bind} ${s.Loopback}`);
       const file=(d.Label||d.ID).replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_");
-      download(new Blob([`full address:s:${addr}\r\nauthentication level:i:2\r\nredirectclipboard:i:0\r\nredirectprinters:i:0\r\ndrivestoredirect:s:\r\n`],{type:"application/rdp"}),`${file}.rdp`);
+      download(new Blob([`full address:s:${addr}\r\nauthentication level:i:2\r\nredirectclipboard:i:1\r\nredirectprinters:i:1\r\ndrivestoredirect:s:\r\n`],{type:"application/rdp"}),`${file}.rdp`);
       say("已下载，打开文件即可连接");
     }
     $("manager").onchange=render;
@@ -1253,8 +1253,8 @@
           </fieldset>
           <button type="button" id="qrShow">显示配置二维码</button><div id="qrResult" aria-live="polite"></div>`, "下载 ZIP");
         const qr=$("qrShow"), panel=$("qrResult");
-        let hide;
-        const conceal=()=>{clearTimeout(hide);panel.replaceChildren();qr.textContent="显示配置二维码"};
+        let hide, turn;
+        const conceal=()=>{clearTimeout(hide);clearInterval(turn);panel.replaceChildren();qr.textContent="显示配置二维码"};
         dialog.addEventListener("close",conceal,{once:true});
         qr.onclick=async()=>{
           if(panel.querySelector("img"))return conceal();
@@ -1263,8 +1263,9 @@
             const data=await (await api("qr",{ID:id})).json();
             if(!dialog.open||action!==req)return;
             const img=document.createElement("img"), hint=document.createElement("p");
-            img.alt="设备配置二维码";img.src=data.Image;
-            hint.textContent="在安卓客户端里点「扫码导入」，手机在任何网络都可以。码里有这台设备的私钥，不要截图或转发；万一泄露，重置身份即可作废。2 分钟后自动隐藏。";
+            img.alt="设备配置二维码";img.src=data.Images[0];
+            let shown=0;clearInterval(turn);turn=setInterval(()=>{img.src=data.Images[shown=(shown+1)%data.Images.length]},500);
+            hint.textContent="在安卓客户端里点「扫码导入」，手机离屏幕约 20 厘米对准。二维码会自动轮换，保持不动直到读完。手机在任何网络都可以。码里有这台设备的私钥，不要截图或转发；万一泄露，重置身份即可作废。2 分钟后自动隐藏。";
             panel.replaceChildren(img,hint);qr.textContent="隐藏二维码";
             clearTimeout(hide);hide=setTimeout(conceal,120000);
           }catch(err){panel.textContent=err.message}finally{qr.disabled=false}

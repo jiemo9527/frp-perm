@@ -43,6 +43,21 @@ public class ProfileTest {
   assertTrue(p.key.startsWith("-----BEGIN "+"PRIVATE KEY-----\n")&&p.key.endsWith("\n-----END "+"PRIVATE KEY-----\n"));
   for(String l:p.ca.split("\n"))assertTrue(l.length()<=64);
  }
+ static String part(int i,int n,String tag,String body){return "FRP2:"+i+n+tag+body;}
+ static String tag(String body)throws Exception{byte[] s=java.security.MessageDigest.getInstance("SHA-256").digest(body.getBytes());return Profile.encode45(s[0]&255,s[1]&255);}
+ @Test public void partsInAnyOrder()throws Exception{
+  String body=code(packed(identity("edge.example.org"))).substring(5),t=tag(body);int k=body.length()/3;QrCode.Parts p=new QrCode.Parts();
+  assertNull(p.add(part(3,3,t,body.substring(2*k))));assertNull(p.add(part(3,3,t,body.substring(2*k))));assertEquals(1,p.count());
+  assertNull(p.add(part(1,3,t,body.substring(0,k))));assertEquals("edge.example.org",Profile.scan(p.add(part(2,3,t,body.substring(k,2*k)))).host);
+ }
+ @Test public void partsOfDifferentCodesNeverMix()throws Exception{
+  String a="A".repeat(20),b="B".repeat(20);QrCode.Parts p=new QrCode.Parts();
+  assertNull(p.add(part(1,2,tag(a),"A".repeat(10))));assertNull(p.add(part(2,2,tag(b),"B".repeat(10))));assertEquals(1,p.count());
+  assertEquals("FRP1:"+b,p.add(part(1,2,tag(b),"B".repeat(10))));
+  QrCode.Parts bad=new QrCode.Parts();bad.add(part(1,2,tag(a),"A".repeat(10)));
+  assertThrows(IOException.class,()->bad.add(part(2,2,tag(a),"C".repeat(10))));assertEquals(0,bad.count());
+  for(String s:new String[]{null,"","FRP1:ABC","https://example.org/","FRP2:","FRP2:32ABCX","FRP2:00ABCX"})assertThrows(IOException.class,()->p.add(s));
+ }
  @Test public void rejectOtherCodes()throws Exception{
   byte[] good=packed(identity("edge.example.org"));byte[][] six=Arrays.copyOf(identity("edge.example.org"),6);
   for(String s:new String[]{null,"","https://example.org/","FRP1:","FRP1:a","FRP1:0",code(Arrays.copyOf(good,good.length/2)),code(packed(six)),code(packed(identity("a\"\nb"))),code(packed(new byte[40000]))})

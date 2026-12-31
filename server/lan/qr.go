@@ -3,12 +3,14 @@ package lan
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -69,19 +71,41 @@ func (g *Gate) identityCode(id string, rt runtimeInfo) (string, error) {
 	return qrPrefix + encode45(out.Bytes()), nil
 }
 
+// A single code would need about 90 modules a side, which phones fail to read
+// off a screen. The panel cycles through these smaller ones instead. Each is
+// "FRP2:", its index, the total, a checksum of the whole and a piece of it.
+const partSize = 280
+
+func identityParts(code string) []string {
+	body := strings.TrimPrefix(code, qrPrefix)
+	sum := sha256.Sum256([]byte(body))
+	n := (len(body) + partSize - 1) / partSize
+	size := (len(body) + n - 1) / n
+	var out []string
+	for i := range n {
+		piece := body[i*size : min(len(body), (i+1)*size)]
+		out = append(out, fmt.Sprintf("FRP2:%d%d%s%s", i+1, n, encode45(sum[:2]), piece))
+	}
+	return out
+}
+
 func (g *Gate) sendQR(w http.ResponseWriter, id string, rt runtimeInfo, source string) {
 	code, err := g.identityCode(id, rt)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	// A negative size is pixels per module, so the browser never blurs edges.
-	data, err := qrcode.Encode(code, qrcode.Low, -4)
-	if err != nil {
-		http.Error(w, "生成二维码失败", 500)
-		return
+	var images []string
+	for _, part := range identityParts(code) {
+		// A negative size is pixels per module, so the browser never blurs edges.
+		data, err := qrcode.Encode(part, qrcode.Low, -6)
+		if err != nil {
+			http.Error(w, "生成二维码失败", 500)
+			return
+		}
+		images = append(images, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(data))
 	}
 	g.recordEvent("export", source, id, "显示配置二维码")
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"Image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)})
+	json.NewEncoder(w).Encode(map[string][]string{"Images": images})
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -57,6 +58,16 @@ func TestIdentityCode(t *testing.T) {
 	code, err := g.identityCode("phone", rt)
 	if err != nil || !strings.HasPrefix(code, qrPrefix) || len(code) > 1500 {
 		t.Fatal(len(code), err)
+	}
+	parts, joined := identityParts(code), ""
+	for i, p := range parts {
+		if len(p) > partSize+10 || p[:7] != fmt.Sprintf("FRP2:%d%d", i+1, len(parts)) || p[7:10] != parts[0][7:10] {
+			t.Fatal("part", i, len(p))
+		}
+		joined += p[10:]
+	}
+	if len(parts) < 2 || len(parts) > 9 || qrPrefix+joined != code {
+		t.Fatal("parts do not add up", len(parts))
 	}
 	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(decode45(t, code[len(qrPrefix):]))))
 	if err != nil {

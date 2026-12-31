@@ -39,6 +39,7 @@ final class Profile {
   return new Profile(o.toString().getBytes(StandardCharsets.UTF_8));
  }
  private static final String B45="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+ static String encode45(int a,int b){int n=a<<8|b;return ""+B45.charAt(n%45)+B45.charAt(n/45%45)+B45.charAt(n/2025);}
  private static byte[] decode45(String s)throws IOException{
   ByteArrayOutputStream out=new ByteArrayOutputStream();
   for(int i=0;i<s.length();i+=3){
