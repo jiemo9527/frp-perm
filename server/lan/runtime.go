@@ -18,7 +18,13 @@ type deviceInfo struct {
 	Reason, DuplicateIP, RenewError, Sync, Revision, Ack, Error    string
 	Visits                                                         map[string]string
 	services                                                       map[string]string
+	refusedAt                                                      int64 // First login refused since the last verdict.
+	refusedIP                                                      string
 }
+
+// Clients report every 10 seconds. A session that still reports this long after
+// a login was refused is alive, so the other login came from a second machine.
+const duplicateAfter = 10
 
 func (g *Gate) historyLocked(id string) *deviceInfo {
 	if g.history == nil {
@@ -56,8 +62,12 @@ func (g *Gate) Reserve(login *msg.Login, remote, token string) error {
 		g.owners = make(map[string]string)
 	}
 	if g.owners[id] != "" {
-		h.DuplicateAt = time.Now().Unix()
-		h.DuplicateIP = ip
+		// Usually the same device returning before its broken link timed out here.
+		// Report decides, see duplicateAfter.
+		if h.refusedAt == 0 {
+			h.refusedAt = time.Now().Unix()
+		}
+		h.refusedIP = ip
 		return errors.New("device already connected")
 	}
 	g.owners[id] = login.RunID
@@ -97,6 +107,10 @@ func (g *Gate) Report(run string, r *msg.ManagedReport) {
 	now := time.Now()
 	p.reported = now
 	h := g.historyLocked(p.id)
+	if h.refusedAt != 0 && now.Unix()-h.refusedAt >= duplicateAfter {
+		h.DuplicateAt, h.DuplicateIP = h.refusedAt, h.refusedIP
+		h.refusedAt = 0
+	}
 	h.LastSeen = now.Unix()
 	h.Heartbeat = h.LastSeen
 	h.Ack = r.Revision

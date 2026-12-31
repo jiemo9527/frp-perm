@@ -52,7 +52,7 @@ def test(server,client):
         threading.Thread(target=srv.serve_forever,daemon=True).start();stack.callback(srv.shutdown)
         wait(lambda:info('home')['Sync']=='synced' and status()=='ok' and echo(bind,access),'recovery without restart',45)
         assert info('home')['Revision']==info('home')['Ack'] and info('home')['IP']=='127.0.0.1'
-        clone=install('home','copy');wait(lambda:info('home')['DuplicateAt']>0,'duplicate not recorded');assert clone.wait(10)!=0 and home.poll() is None and echo(bind,access)
+        clone=install('home','copy');wait(lambda:info('home')['DuplicateAt']>0,'duplicate not recorded',45);assert clone.wait(10)!=0 and home.poll() is None and echo(bind,access)
         print('automatic retry, live recovery, duplicate refused OK',flush=True)
         with socket.create_connection((access,bind),timeout=5) as conn:
             conn.sendall(b'x'*4096)

@@ -75,6 +75,7 @@ func (g *Gate) dropLocked(id, reason string) {
 	}
 	h := g.historyLocked(id)
 	h.Disconnected = time.Now().Unix()
+	h.refusedAt = 0
 	h.Reason = reason
 	h.Sync = "offline"
 	h.services = nil
