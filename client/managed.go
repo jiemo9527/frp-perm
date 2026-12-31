@@ -2,8 +2,11 @@ package client
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 
+	"github.com/fatedier/frp/client/proxy"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/config/v1/validation"
 	"github.com/fatedier/frp/pkg/msg"
@@ -77,6 +80,28 @@ func managedConfigs(common *v1.ClientCommonConfig, m *msg.ManagedConfig) ([]v1.P
 	return proxies, visitors, nil
 }
 
+// A re-push keeps unchanged wrappers (and their registration outcomes). The
+// dispatcher handles NewProxyResp synchronously, so these phases precede any
+// subsequent start result in the log. Never include proxy secrets or errors.
+func androidRegistrations(services []*proxy.WorkingStatus) string {
+	if len(services) == 0 {
+		return "none"
+	}
+	items := make([]string, 0, len(services))
+	for _, s := range services {
+		state := "pending"
+		// WaitStart retains the last error during a retry until registration succeeds.
+		switch {
+		case s.Err != "" || s.Phase == proxy.ProxyPhaseStartErr || s.Phase == proxy.ProxyPhaseClosed || s.Phase == proxy.ProxyPhaseCheckFailed:
+			state = "failed"
+		case s.Phase == proxy.ProxyPhaseRunning:
+			state = "running"
+		}
+		items = append(items, s.Type+":"+s.Name+"="+state)
+	}
+	return strings.Join(items, " ")
+}
+
 // Runs on the dispatcher's read loop, so successive lists apply in order. Unchanged tunnels
 // keep running, including their active connections.
 func (ctl *Control) handleManagedConfig(m msg.Message) {
@@ -100,7 +125,7 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 		_ = ctl.msgDispatcher.Send(&s.base)
 		return
 	}
-	// The Android app reads these two lines.
+	// Keep the legacy publication log for fixed mode and other clients.
 	list := []string{}
 	for _, p := range in.Publish {
 		list = append(list, fmt.Sprintf("%s=127.0.0.1:%d", p.Name, p.Port))
@@ -115,6 +140,9 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 	}
 	ctl.vm.UpdateAll(visitors)
 	ctl.pm.UpdateAll(proxies)
+	if runtime.GOOS == "android" && os.Getenv("FRP_WADB_PARENT") == "1" && os.Getenv("FRP_WADB_AUTO_SERVICE") != "" {
+		fmt.Println("managed registrations:", androidRegistrations(ctl.pm.GetAllProxyStatus()))
+	}
 	s.proxies, s.visitors = proxies, visitors
 	ack := ctl.managedReport(s, nil)
 	_ = ctl.msgDispatcher.Send(ack)

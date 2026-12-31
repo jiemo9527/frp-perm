@@ -30,6 +30,7 @@ import (
 	libnet "github.com/fatedier/golib/net"
 	"golang.org/x/time/rate"
 
+	"github.com/fatedier/frp/internal/adbport"
 	"github.com/fatedier/frp/pkg/config/types"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/msg"
@@ -261,12 +262,22 @@ func (pxy *BaseProxy) HandleTCPWorkConnection(workConn net.Conn, m *msg.StartWor
 
 	defer remote.Close()
 
+	endpoint := adbport.Local.Resolve(baseCfg.Name, baseCfg.Type, baseCfg.LocalIP, baseCfg.LocalPort)
+	port := endpoint.Port
+	if endpoint.Auto() && (port == 0 || connInfo.ProxyProtocolHeader != nil) {
+		return
+	}
 	localConn, err := libnet.Dial(
-		net.JoinHostPort(baseCfg.LocalIP, strconv.Itoa(baseCfg.LocalPort)),
+		net.JoinHostPort(baseCfg.LocalIP, strconv.Itoa(port)),
 		libnet.WithTimeout(10*time.Second),
 	)
 	if err != nil {
-		xl.Warnf("connect to local service [%s:%d] error: %v", baseCfg.LocalIP, baseCfg.LocalPort, err)
+		xl.Warnf("connect to local service [%s:%d] error: %v", baseCfg.LocalIP, port, err)
+		return
+	}
+
+	if endpoint.Auto() && !adbport.Local.Handshake(endpoint, remote, localConn) {
+		localConn.Close()
 		return
 	}
 

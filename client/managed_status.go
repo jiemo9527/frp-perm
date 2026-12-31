@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fatedier/frp/client/proxy"
+	"github.com/fatedier/frp/internal/adbport"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/msg"
 )
@@ -27,7 +28,7 @@ type managedState struct {
 }
 
 // Caller holds managed.mu. Never infer publication from a successful local dial.
-func (ctl *Control) managedReport(s *managedSnapshot, health map[int]string) *msg.ManagedReport {
+func (ctl *Control) managedReport(s *managedSnapshot, health map[string]string) *msg.ManagedReport {
 	out := s.base
 	if out.Error != "" {
 		return &out
@@ -54,7 +55,7 @@ func (ctl *Control) managedReport(s *managedSnapshot, health map[int]string) *ms
 		case status.Phase == proxy.ProxyPhaseRunning:
 			if b.Type == "sudp" {
 				state = "registered"
-			} else if result := health[b.LocalPort]; result != "" {
+			} else if result := health[b.Name]; result != "" {
 				state = result
 			}
 		}
@@ -114,19 +115,26 @@ func (ctl *Control) refreshManaged() {
 
 // Probe loopback outside the dispatcher and manager locks. Share a bounded
 // budget across the batch and never substitute a UDP dial for a health check.
-func probeManaged(parent context.Context, s *managedSnapshot) map[int]string {
-	ports := make(map[int]string)
+func probeManaged(parent context.Context, s *managedSnapshot) map[string]string {
+	ports := make(map[adbport.Endpoint]string)
+	actual := make(map[string]adbport.Endpoint)
 	for _, cfg := range s.proxies {
 		b := cfg.GetBaseConfig()
 		if b.Type == "stcp" {
-			ports[b.LocalPort] = ""
+			p := adbport.Local.Resolve(b.Name, b.Type, b.LocalIP, b.LocalPort)
+			actual[b.Name] = p
+			ports[p] = ""
 		}
 	}
 	if len(ports) == 0 {
 		return nil
 	}
-	jobs := make(chan int, len(ports))
+	jobs := make(chan adbport.Endpoint, len(ports))
 	for p := range ports {
+		if p.Port == 0 {
+			ports[p] = "unreachable"
+			continue
+		}
 		jobs <- p
 	}
 	close(jobs)
@@ -141,11 +149,13 @@ func probeManaged(parent context.Context, s *managedSnapshot) map[int]string {
 				if ctx.Err() != nil {
 					return
 				}
-				conn, err := d.DialContext(ctx, "tcp4", "127.0.0.1:"+strconv.Itoa(p))
+				conn, err := d.DialContext(ctx, "tcp4", "127.0.0.1:"+strconv.Itoa(p.Port))
 				state := "unreachable"
 				if err == nil {
+					if !p.Auto() || (adbport.Local.Current(p) && adbport.Probe(ctx, conn)) {
+						state = "ok"
+					}
 					conn.Close()
-					state = "ok"
 				} else if ctx.Err() != nil {
 					return
 				}
@@ -156,5 +166,12 @@ func probeManaged(parent context.Context, s *managedSnapshot) map[int]string {
 		})
 	}
 	wg.Wait()
-	return ports
+	result := make(map[string]string, len(actual))
+	for name, p := range actual {
+		result[name] = ports[p]
+		if !adbport.Local.Current(p) {
+			result[name] = "unreachable"
+		}
+	}
+	return result
 }

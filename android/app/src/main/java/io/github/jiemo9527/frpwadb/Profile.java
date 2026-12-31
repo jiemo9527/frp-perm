@@ -85,13 +85,26 @@ final class Profile {
   require(id.matches("[a-z][a-z0-9_-]{0,30}")&&host.matches("[A-Za-z0-9.:-]{1,253}")&&port>0&&port<=65535&&token.matches("[a-f0-9]{64}"));
   ca=pem(o,"ca","CERTIFICATE");cert=pem(o,"cert","CERTIFICATE");key=pem(o,"key","PRIVATE KEY");
  }
- String client(String ip){
+ String client(String ip){return client(ip,false);}
+ // The dispatcher exit preceding an internal reconnect is logged only at debug.
+ String client(String ip,boolean auto){
   if(!ip.matches("[0-9A-Fa-f:.]+"))throw new IllegalArgumentException();
   return "serverAddr = \""+ip+"\"\nserverPort = "+port+"\nuser = \""+id+"\"\nauth.token = \""+token+"\"\nmetadatas.managed = \"1\"\n"+
-   "loginFailExit = true\nlog.level = \"info\"\nlog.disablePrintColor = true\ntransport.dialServerTimeout = 10\ntransport.tls.enable = true\ntransport.tls.serverName = \"hub.frp.internal\"\n"+
+   "loginFailExit = true\nlog.level = \""+(auto?"debug":"info")+"\"\nlog.disablePrintColor = true\ntransport.dialServerTimeout = 10\ntransport.tls.enable = true\ntransport.tls.serverName = \"hub.frp.internal\"\n"+
    "transport.tls.certFile = \"client.crt\"\ntransport.tls.keyFile = \"client.key\"\ntransport.tls.trustedCaFile = \"ca.crt\"\n";
  }
- // "managed publish: wadb=127.0.0.1:5001 wadb.udp=127.0.0.1:5001" -> TCP ports by service name.
+ // The legacy line has no protocol: even a bare service name can be UDP.
+ static Map<String,String> registrations(String line){
+  String prefix="managed registrations: ";
+  if(!line.startsWith(prefix))return null;
+  Map<String,String> result=new HashMap<>();
+  for(String item:line.substring(prefix.length()).split(" ")){
+   int at=item.indexOf('=');
+   if(at>0)result.put(item.substring(0,at),item.substring(at+1));
+  }
+  return result;
+ }
+ // Legacy publication list for fixed mode only.
  static Map<String,Integer> published(String line){
   Map<String,Integer> out=new LinkedHashMap<>();int at=line.indexOf("managed publish: ");if(at<0)return null;
   Matcher m=Pattern.compile("(?<![^ ])([^ =.]{1,62})=127\\.0\\.0\\.1:(\\d{1,5})(?= |$)").matcher(line.substring(at+17));

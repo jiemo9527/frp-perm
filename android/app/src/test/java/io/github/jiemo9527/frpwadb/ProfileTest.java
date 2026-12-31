@@ -69,6 +69,11 @@ public class ProfileTest {
   for(String s:new String[]{null,"","https://example.org/","FRP1:ABC","FRP2:14ABC","FRP3:","FRP3:a","FRP3:0",code(Arrays.copyOf(good,good.length/2)),code(Arrays.copyOf(good,good.length+2)),code(bad),code(identity("dev-phone","a\"\nb",ca,dev))})
    assertNotNull(s,assertThrows(IOException.class,()->Profile.scan(s)).getMessage());
  }
+ @Test public void automaticChildSeesDispatcherExit()throws Exception{
+  Profile p=Profile.read(zip("",files()));
+  assertTrue(p.client("127.0.0.1").contains("log.level = \"info\""));
+  assertTrue(p.client("127.0.0.1",true).contains("log.level = \"debug\""));
+ }
  @Test public void chineseServiceNames(){
   Map<String,Integer> want=new LinkedHashMap<>();want.put("http-卡券",8000);want.put("无线调试",5001);
   assertEquals(want,Profile.published("x [I] managed publish: http-卡券=127.0.0.1:8000 http-卡券.udp=127.0.0.1:8000 无线调试=127.0.0.1:5001"));
