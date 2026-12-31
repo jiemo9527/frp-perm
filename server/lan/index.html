@@ -1243,16 +1243,21 @@
         return;
       }
       if (op === "profile") {
-        openForm("导出客户端", `<p>${name(d)} 专用，里面有它的私钥。不要分享，也不要装到别的设备上。</p>
+        openForm("导出客户端", `<p><strong>${name(d)} · 每台设备只需导入一次</strong></p>
+          <p>扫码或下载 ZIP，任选一种。服务由服务器统一下发，增删服务无需重新导入。</p>
+          <p>本机服务（${d.Services.length}）：${d.Services.map(s=>esc(s.Name)+(s.Paused?'（已暂停）':'')).join('、')||'暂无'}</p>
+          <small>配置含本机私钥，请勿分享或在其他设备上使用。</small>
+          <div><button type="button" id="qrShow">显示配置二维码</button></div><div id="qrResult" aria-live="polite"></div>
           <fieldset id="platformList">
-          <legend>选择平台，可多选</legend>
+          <legend>下载 ZIP · 选择平台，可多选</legend>
           ${[["Windows","Windows x64"],["Android","Android APK"],["macOS","macOS"],["Linux","Linux"]].map(([value,title])=>`<label><input type="checkbox" name="platform" value="${value}"> ${title}</label>`).join("")}
           <div class="bar"><button type="button" id="pickAll">全选</button><small id="pickCount" aria-live="polite"></small></div>
           <label class="only"><input type="checkbox" id="onlyConfig" aria-describedby="onlyHelp"> 仅配置</label>
           <p id="onlyHelp">已经装好客户端时用这个，只含配置和证书。</p>
           </fieldset>
-          <button type="button" id="qrShow">显示配置二维码</button><div id="qrResult" aria-live="polite"></div>`, "下载 ZIP");
+          `, "下载 ZIP");
         const qr=$("qrShow"), panel=$("qrResult");
+
         let hide;
         const conceal=()=>{clearTimeout(hide);panel.replaceChildren();qr.textContent="显示配置二维码"};
         dialog.addEventListener("close",conceal,{once:true});
