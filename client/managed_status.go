@@ -15,6 +15,7 @@ import (
 
 // A fresh pointer per push also distinguishes retries and A -> B -> A changes.
 type managedSnapshot struct {
+	hints    map[string]mirrorHint
 	base     msg.ManagedReport
 	proxies  []v1.ProxyConfigurer
 	visitors []v1.VisitorConfigurer
@@ -30,6 +31,7 @@ type managedState struct {
 // Caller holds managed.mu. Never infer publication from a successful local dial.
 func (ctl *Control) managedReport(s *managedSnapshot, health map[string]string) *msg.ManagedReport {
 	out := s.base
+	defer func() { mirrorSnapshot(s.visitors, out.Visits, s.hints) }()
 	if out.Error != "" {
 		return &out
 	}

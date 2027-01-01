@@ -344,6 +344,10 @@ func (ctl *Control) worker() {
 	go ctl.msgDispatcher.Run()
 
 	<-ctl.msgDispatcher.Done()
+	ctl.managed.mu.Lock()
+	ctl.managed.current = nil
+	mirrorSnapshot(nil, nil, nil)
+	ctl.managed.mu.Unlock()
 	xl.Debugf("control message dispatcher exited")
 	ctl.closeSession()
 

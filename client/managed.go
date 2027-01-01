@@ -120,6 +120,7 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 	s.base.Renewed, s.base.RenewError = ctl.renewManaged(in.RenewCert)
 	proxies, visitors, err := managedConfigs(ctl.sessionCtx.Common, in)
 	if err != nil {
+		mirrorSnapshot(nil, nil, nil)
 		ctl.xl.Errorf("managed config rejected: %v", err)
 		s.base.Error = "invalid"
 		_ = ctl.msgDispatcher.Send(&s.base)
@@ -144,6 +145,7 @@ func (ctl *Control) handleManagedConfig(m msg.Message) {
 		fmt.Println("managed registrations:", androidRegistrations(ctl.pm.GetAllProxyStatus()))
 	}
 	s.proxies, s.visitors = proxies, visitors
+	s.hints = mirrorHints(in.Visit)
 	ack := ctl.managedReport(s, nil)
 	_ = ctl.msgDispatcher.Send(ack)
 	if len(proxies) > 0 {

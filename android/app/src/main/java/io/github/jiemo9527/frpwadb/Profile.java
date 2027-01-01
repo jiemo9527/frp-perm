@@ -75,6 +75,43 @@ final class Profile {
   return restore(o.toString().getBytes(StandardCharsets.UTF_8));
  }
  static Profile restore(byte[] saved)throws Exception{return new Profile(saved);}
+ // The generation comes only from encrypted local storage, never from an import.
+ String adbAlias()throws Exception{
+  String generation=new JSONObject(text(raw)).optString("adbGeneration");
+  return "frp-mirror-adb-rsa"+(generation.isEmpty()?"":"-"+generation);
+ }
+ interface DeleteAlias {void delete(String alias)throws Exception;}
+ Profile provisionAdb()throws Exception{
+  JSONObject o=new JSONObject(text(raw));
+  if(o.optBoolean("adbReady"))throw new IOException("ADB key unavailable");
+  // Never generate over an existing alias, even on an ambiguous legacy lookup.
+  o.put("adbGeneration",UUID.randomUUID().toString());o.put("adbReady",true);
+  return restore(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
+ Profile forStorage(Profile old)throws Exception{return forStorage(old,false);}
+ Profile forStorage(Profile old,boolean clearing)throws Exception{
+  JSONObject o=new JSONObject(text(raw));o.remove("retireAdb");
+  if(!clearing&&sameIdentity(old)){
+   JSONObject local=new JSONObject(text(old.raw));
+   o.put("adbGeneration",local.optString("adbGeneration"));
+   o.put("adbReady",local.optBoolean("adbReady"));
+  }else{
+   o.put("retireAdb",old==null?"frp-mirror-adb-rsa":old.adbAlias());
+   o.put("adbGeneration",UUID.randomUUID().toString());o.put("adbReady",false);
+  }
+  return restore(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
+ // Only retire an alias after the replacement is durably readable. Retrying is safe.
+ Profile finishRetirement(DeleteAlias remove)throws Exception{
+  JSONObject o=new JSONObject(text(raw));String alias=o.optString("retireAdb");
+  if(alias.isEmpty())return this;
+  if(alias.equals(adbAlias()))throw new IOException();
+  remove.delete(alias);o.remove("retireAdb");
+  return restore(o.toString().getBytes(StandardCharsets.UTF_8));
+ }
+ boolean sameIdentity(Profile other){
+  return other!=null&&id.equals(other.id)&&key.equals(other.key)&&token.equals(other.token)&&ca.equals(other.ca);
+ }
  private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("配置内容不完整，请在面板重新导出");}
  private static String pem(JSONObject o,String k,String kind)throws Exception{
   String s=o.optString(k);require(s.startsWith("-----BEGIN "+kind+"-----\n")&&s.endsWith("-----END "+kind+"-----\n")&&s.length()<16384);return s;
@@ -85,12 +122,10 @@ final class Profile {
   require(id.matches("[a-z][a-z0-9_-]{0,30}")&&host.matches("[A-Za-z0-9.:-]{1,253}")&&port>0&&port<=65535&&token.matches("[a-f0-9]{64}"));
   ca=pem(o,"ca","CERTIFICATE");cert=pem(o,"cert","CERTIFICATE");key=pem(o,"key","PRIVATE KEY");
  }
- String client(String ip){return client(ip,false);}
- // The dispatcher exit preceding an internal reconnect is logged only at debug.
- String client(String ip,boolean auto){
+ String client(String ip){
   if(!ip.matches("[0-9A-Fa-f:.]+"))throw new IllegalArgumentException();
   return "serverAddr = \""+ip+"\"\nserverPort = "+port+"\nuser = \""+id+"\"\nauth.token = \""+token+"\"\nmetadatas.managed = \"1\"\n"+
-   "loginFailExit = true\nlog.level = \""+(auto?"debug":"info")+"\"\nlog.disablePrintColor = true\ntransport.dialServerTimeout = 10\ntransport.tls.enable = true\ntransport.tls.serverName = \"hub.frp.internal\"\n"+
+   "loginFailExit = true\nlog.level = \"info\"\nlog.disablePrintColor = true\ntransport.dialServerTimeout = 10\ntransport.tls.enable = true\ntransport.tls.serverName = \"hub.frp.internal\"\n"+
    "transport.tls.certFile = \"client.crt\"\ntransport.tls.keyFile = \"client.key\"\ntransport.tls.trustedCaFile = \"ca.crt\"\n";
  }
  // The legacy line has no protocol: even a bare service name can be UDP.

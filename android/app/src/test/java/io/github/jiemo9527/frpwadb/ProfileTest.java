@@ -12,6 +12,43 @@ import java.security.spec.*;
 import java.util.*;
 import java.util.zip.*;
 public class ProfileTest {
+ @Test public void missingProvisionedKeyNeverTriggersReplacement()throws Exception{
+  Profile p=Profile.read(zip("",files()));Profile ready=p.provisionAdb();
+  assertNotEquals(p.adbAlias(),ready.adbAlias());
+  Profile renewed=p.renew(p.cert.replace("YQ==","Yg==")).forStorage(ready);
+  assertEquals(ready.adbAlias(),renewed.adbAlias());
+  assertThrows(IOException.class,renewed::provisionAdb);
+ }
+ @Test public void adbGenerationCannotBeReimported()throws Exception{
+  Profile p=Profile.read(zip("",files()));List<String> deleted=new ArrayList<>();
+  Profile first=p.forStorage(null).finishRetirement(deleted::add);
+  assertNotEquals(p.adbAlias(),first.adbAlias());
+  assertEquals(first.adbAlias(),p.forStorage(first).finishRetirement(deleted::add).adbAlias());
+  assertNotEquals(first.adbAlias(),first.forStorage(null).finishRetirement(deleted::add).adbAlias());
+  Profile other=Profile.restore(new String(p.raw,StandardCharsets.UTF_8).replace("dev-phone","dev-other").getBytes(StandardCharsets.UTF_8));
+  Profile pending=other.forStorage(first);
+  assertEquals(2,deleted.size());
+  assertThrows(IOException.class,()->pending.finishRetirement(alias->{throw new IOException();}));
+  Profile second=Profile.restore(pending.raw).finishRetirement(deleted::add);
+  assertSame(second,second.finishRetirement(alias->fail()));
+  assertEquals(first.adbAlias(),deleted.get(2));assertNotEquals(first.adbAlias(),second.adbAlias());
+ }
+ @Test public void adbIdentityExcludesEndpointAndRenewedLeafOnly()throws Exception{
+  Profile p=Profile.read(zip("",files()));
+  assertFalse(p.sameIdentity(null));
+  assertTrue(p.sameIdentity(p.renew(p.cert.replace("YQ==","Yg=="))));
+  for(String field:new String[]{"host","port","id","token","ca","key"}){
+   org.json.JSONObject o=new org.json.JSONObject(new String(p.raw,StandardCharsets.UTF_8));
+   switch(field){
+    case "port":o.put(field,6001);break;
+    case "host":o.put(field,"new.example.org");break;
+    case "token":o.put(field,"b".repeat(64));break;
+    case "id":o.put(field,"other");break;
+    default:o.put(field,o.getString(field).replace("YQ==","Yg=="));
+   }
+   assertEquals(field,field.equals("host")||field.equals("port"),p.sameIdentity(Profile.restore(o.toString().getBytes(StandardCharsets.UTF_8))));
+  }
+ }
  static final String TOML="serverAddr = \"edge.example.org\"\nserverPort = 6000\nloginFailExit = true\nlog.level = \"info\"\ntransport.dialServerTimeout = 10\nuser = \"dev-phone\"\nauth.token = \""+"a".repeat(64)+"\"\nmetadatas.managed = \"1\"\ntransport.tls.enable = true\n";
  static Map<String,String> files(){Map<String,String> m=new LinkedHashMap<>();m.put("frpc.toml",TOML);
   for(String c:new String[]{"ca.crt","client.crt"})m.put(c,"-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n");
@@ -69,10 +106,9 @@ public class ProfileTest {
   for(String s:new String[]{null,"","https://example.org/","FRP1:ABC","FRP2:14ABC","FRP3:","FRP3:a","FRP3:0",code(Arrays.copyOf(good,good.length/2)),code(Arrays.copyOf(good,good.length+2)),code(bad),code(identity("dev-phone","a\"\nb",ca,dev))})
    assertNotNull(s,assertThrows(IOException.class,()->Profile.scan(s)).getMessage());
  }
- @Test public void automaticChildSeesDispatcherExit()throws Exception{
+ @Test public void fixedClientUsesInfo()throws Exception{
   Profile p=Profile.read(zip("",files()));
   assertTrue(p.client("127.0.0.1").contains("log.level = \"info\""));
-  assertTrue(p.client("127.0.0.1",true).contains("log.level = \"debug\""));
  }
  @Test public void chineseServiceNames(){
   Map<String,Integer> want=new LinkedHashMap<>();want.put("http-卡券",8000);want.put("无线调试",5001);
