@@ -34,6 +34,8 @@
     [role=tab]{border:0;background:none;text-align:left;padding:9px 11px;color:#3c5053;font-size:14px;font-weight:400}
     [role=tab][aria-selected=true]{background:var(--soft);color:var(--accent);font-weight:600}
     #side footer{margin-top:auto;display:flex;gap:4px}
+    .projectFoot{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 18px;margin-top:28px;padding:14px 0;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+    .projectFoot a{color:inherit;text-underline-offset:3px;padding:6px 0}.projectFoot a:hover{color:inherit;text-decoration:underline}
     main{padding:22px 28px 40px;max-width:1300px;width:100%}
     .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.head h1{margin-right:4px}
     #stale{color:var(--bad)}#stale:not(:empty){margin-bottom:12px}
@@ -227,6 +229,10 @@
       </div>
       <div id="menu" popover="auto" role="menu"></div>
       <dialog id="detail" aria-labelledby="detailName"><header><div class="grow"><h2 id="detailName"></h2><small id="detailSub"></small></div><button type="button" id="closeDetail">关闭</button></header><div id="detailBody"></div></dialog>
+      <footer class="projectFoot">
+        <span>FRP 服务端 <span id="serverVersion">—</span></span>
+        <a href="https://github.com/jiemo9527/frp-perm" target="_blank" rel="noopener noreferrer">GitHub · jiemo9527/frp-perm ↗</a>
+      </footer>
     </main>
   </div>
   <dialog id="editor" aria-labelledby="heading">
@@ -346,6 +352,7 @@
         if (n !== seq || (poll && (dialog.open || menu.matches(":popover-open") || (!picked.isCollapsed && $("app").contains(picked.anchorNode))))) return;
         const dirty = JSON.stringify(state) !== JSON.stringify(s);
         state = s;
+        $("serverVersion").textContent = s.Version || "—";
         $("app").hidden = $("side").hidden = false;
         $("shell").classList.add("on");
         $("login").hidden = true;
