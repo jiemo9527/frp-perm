@@ -304,7 +304,7 @@ func TestAbortedExportIsRecorded(t *testing.T) {
 	z := zip.NewWriter(&b)
 	noise := make([]byte, 64<<10)
 	rand.Read(noise)
-	for _, n := range []string{"Windows/frpc.exe", "macOS/x64/frpc", "macOS/arm64/frpc", "Linux/x64/frpc", "Linux/arm64/frpc", "Linux/armv7/frpc", "Android/FRP-WADB.apk", "macOS/启动.command", "Linux/start.sh", "Windows/启动.cmd", "Windows/停止.cmd", "使用说明.txt", "iOS/导入说明.txt", "LICENSE.txt"} {
+	for _, n := range []string{"Windows/frpc.exe", "macOS/x64/frpc", "macOS/arm64/frpc", "Linux/x64/frpc", "Linux/arm64/frpc", "Linux/armv7/frpc", "Android/FRP-WADB.apk", "Android/Shizuku-Next.apk", "Android/Shizuku-Next-LICENSE.txt", "macOS/启动.command", "Linux/start.sh", "Windows/启动.cmd", "Windows/停止.cmd", "使用说明.txt", "iOS/导入说明.txt", "LICENSE.txt"} {
 		f, _ := z.Create(n)
 		f.Write(noise)
 	}

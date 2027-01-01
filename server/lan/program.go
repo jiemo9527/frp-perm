@@ -21,7 +21,7 @@ const androidCoreVersion = "0.73.0-perm.5"
 // open the data directory or put identity, configuration or scripts into an update.
 var programs = map[string][]string{
 	"Windows": {"Windows/frpc.exe"},
-	"Android": {"Android/FRP-WADB.apk"},
+	"Android": {"Android/FRP-WADB.apk", "Android/Shizuku-Next.apk", "Android/Shizuku-Next-LICENSE.txt"},
 	"Linux":   {"Linux/x64/frpc", "Linux/arm64/frpc", "Linux/armv7/frpc"},
 	"macOS":   {"macOS/x64/frpc", "macOS/arm64/frpc"},
 }

@@ -53,6 +53,7 @@ CLAUDE.md
 # Local credentials, deployment and generated packages
 *.zip
 *.apk
+!/docker/Shizuku-Next.apk
 *.jks
 *.p12
 *.pfx

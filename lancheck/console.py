@@ -8,7 +8,7 @@ PROGRAMS = {
     'Windows': {'Windows/frpc.exe'},
     'Linux': {f'Linux/{a}/frpc' for a in ('x64','arm64','armv7')},
     'macOS': {f'macOS/{a}/frpc' for a in ('x64','arm64')},
-    'Android': {'Android/FRP-WADB.apk'},
+    'Android': {'Android/FRP-WADB.apk','Android/Shizuku-Next.apk','Android/Shizuku-Next-LICENSE.txt'},
 }
 
 def test(server, client):
@@ -43,6 +43,16 @@ def test(server, client):
         threading.Thread(target=srv.serve_forever,daemon=True).start();stack.callback(srv.shutdown)
         edit('pool',Pool='127.20.9.0/24',MinPort=23400,MaxPort=23899)
         edit('add',ID='home',LAN=True);edit('add',ID='pc');edit('organize',ID='pc',Group='tests',Favorite=True)
+        for selected in (['Android'], ['Windows', 'Android'], ['Windows']):
+            with zipfile.ZipFile(io.BytesIO(api('bundle',ID='pc',Platforms=selected))) as z:
+                assert z.namelist()[:4]==['frpc.toml','ca.crt','client.crt','client.key']
+                expected=PROGRAMS['Android'] if 'Android' in selected else set()
+                assert {n for n in z.namelist() if n.startswith('Android/')}==expected, selected
+                sums=z.read('SHA256SUMS.txt').decode().splitlines()
+                assert {s for s in sums if '  Android/' in s}=={hashlib.sha256(z.read(n)).hexdigest()+'  '+n for n in expected}
+                if expected:
+                    assert 'Shizuku-Next.apk' in z.read('使用说明.txt').decode('utf-8-sig')
+        print('Android companion APK, platform selection and checksums OK')
         for name in ('one','two'):edit('service',ID='pc',Service=name,Port=srv.server_address[1],Protocol='tcp')
         first=pc();host=first['Loopback'];assert first['Group']=='tests' and first['Favorite'] and host.startswith('127.20.9.')
         ports={s['Name']:s['Bind'] for s in first['Services']};a,b=ports['one'],ports['two'];assert 23400<=a<=23899 and 23400<=b<=23899 and a!=b

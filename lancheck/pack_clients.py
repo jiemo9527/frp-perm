@@ -40,8 +40,9 @@ notes="""FRP LAN · 多平台客户端 0.73.0-perm.5。只能使用本包内的�
 Windows x64：整个 Windows 文件夹可以单独复制运行。双击其中的「启动.cmd」「停止.cmd」。客户端在后台运行，没有窗口，日志在同目录的 frpc.log。停止只针对本目录。
 macOS：打开 macOS 目录的「启动.command」；也可在解压根目录运行 sh macOS/启动.command。适用于 Apple Silicon、Intel。未公证；若系统拦截，在「隐私与安全性」中允许。
 Linux：在解压根目录运行 sh Linux/start.sh 。支持 x86_64、ARM64、ARMv7。
-Android 10+（ARM64）：安装 Android/FRP-WADB.apk，在应用中扫描面板上的配置二维码，或直接导入整个 ZIP，确认接入地址后手动启动。默认按面板固定端口连接。Android 11+ 可在启动前点「调试端口」选择自动识别，填写专用 TCP 服务名。请勿安装来历不明的 APK。
-手机先打开无线调试，在面板给它添加一个 TCP 服务，端口填无线调试的连接端口（不是配对端口）。固定模式下，连接端口变化只需修改面板；自动模式下，APP 会跟随本机无线调试端口变化。两种模式都不用重新导出。APP 不会开启系统无线调试，也不代替 ADB 配对；使用后停止隧道并关闭调试。导出包含设备私钥，请妥善保存并删除多余副本。
+Android 10+（ARM64）：安装 Android/FRP-WADB.apk，扫码或直接导入整个设备 ZIP，核对接入地址后手动启动隧道。
+非 Root 手机需要固定 TCP ADB 时，可另装 Android/Shizuku-Next.apk，按应用提示配对、启动并开启 TCP 模式。已有固定端口或只使用 FRP 转发时可跳过。与原版 Shizuku 同包名，签名不同不能覆盖安装。
+面板 TCP 服务填写手机实际监听的端口，不是配对端口。端口变化后在面板修改即可，无需重新导出。投屏需传统 TCP ADB，保留系统调试授权，仅在可信网络开启，用完关闭调试。导出包含设备私钥，请删除多余副本。
 macOS、Linux 前台运行，按 Ctrl+C 停止。请勿同时启动多份。
 iPhone / iPad：目前不支持，见 iOS/导入说明.txt。
 
@@ -78,6 +79,10 @@ with zipfile.ZipFile(apk) as app:
     assert app.testzip() is None and app.read('lib/arm64-v8a/libfrpc.so')==(root/'bin/clients/android-arm64').read_bytes()
     assert not any(n.endswith(('.key','.toml','.p12','.crt','.jks')) for n in app.namelist())
     assert b'APK Sig Block 42' in apk.read_bytes(), 'sign and verify release APK first'
+# Unmodified release: https://github.com/rushiranpise/Shizuku-Next/releases/tag/v14.0.48-next
+shizuku=(root/'docker/Shizuku-Next.apk').read_bytes()
+if hashlib.sha256(shizuku).hexdigest()!='b626115740e689af3e67ebc61e659e6ea2b3072ba0ab46f937b5e30e03112da2':
+    raise ValueError('Unexpected Shizuku Next APK digest')
 sha=[]
 with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=4) as z:
     def add(path,data,mode=0o600):
@@ -85,6 +90,8 @@ with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=4) a
         z.writestr(entry,data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=4)
         sha.append(hashlib.sha256(data).hexdigest()+'  '+path)
     add('Android/FRP-WADB.apk',apk.read_bytes())
+    add('Android/Shizuku-Next.apk',shizuku)
+    add('Android/Shizuku-Next-LICENSE.txt',(root/'docker/Shizuku-Next-LICENSE.txt').read_bytes())
     add('Windows/frpc.exe',raw,0o700)
     for dest,name in targets.items():
         data=(root/'bin/clients'/name).read_bytes()

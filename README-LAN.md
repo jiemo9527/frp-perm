@@ -70,6 +70,8 @@
 4. 核对设备和接入地址，点「保存 → 启动隧道」，按系统提示允许通知并确认启动。需要长期运行时可点「允许后台运行」，由系统确认是否加入省电白名单。已经加入时不显示该按钮。
 5. 在面板给手机添加 `TCP` 服务，填入第 1 步的连接端口。到管理端复制「ADB 命令」执行，用 `adb devices -l` 检查是否显示为 `device`。
 
+非 Root 手机需要固定 TCP ADB 时，可另装 `Android/Shizuku-Next.apk`（[Shizuku Next v14.0.48-next](https://github.com/rushiranpise/Shizuku-Next/releases/tag/v14.0.48-next)，原版发布包，Apache-2.0，许可证见同目录 `Shizuku-Next-LICENSE.txt`）。按应用提示完成无线调试配对、启动并开启 TCP 模式，把实际监听端口填到面板。已启用固定端口或只做普通转发时可跳过。它与原版 Shizuku 同包名，签名不同时无法覆盖安装。
+
 ### 设备端口（APK 1.4.1 起仅使用面板配置）
 
 - **固定端口**：按面板指定的设备端口转发。适用于已经启用固定 TCP ADB 的手机，无需 Root 权限来运行本应用。APP 不会主动开启传统 TCP ADB，传统模式的局域网连接本身不提供 TLS。

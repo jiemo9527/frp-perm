@@ -42,7 +42,7 @@ func TestProgramOnly(t *testing.T) {
 	if !strings.Contains(w.Header().Get("Content-Disposition"), "Windows") {
 		t.Fatal("missing program name")
 	}
-	for _, p := range []string{"", "iOS", "Windows/..", "macOS", "Linux"} {
+	for _, p := range []string{"", "iOS", "Windows/..", "macOS", "Linux", "Android"} {
 		bad := httptest.NewRecorder()
 		if writeProgram(bad, reader, p) == nil || bad.Body.Len() != 0 {
 			t.Fatal("accepted unknown or incomplete program", p)

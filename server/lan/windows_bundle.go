@@ -56,21 +56,19 @@ func clientBundle(w http.ResponseWriter, id, label string, profile []byte, picke
 	}
 	defer payload.Close()
 	files := map[string]bool{
-		"Windows/frpc.exe":     true,
-		"macOS/x64/frpc":       true,
-		"macOS/arm64/frpc":     true,
-		"Linux/x64/frpc":       true,
-		"Linux/arm64/frpc":     true,
-		"Linux/armv7/frpc":     true,
-		"Android/FRP-WADB.apk": true,
-		"macOS/启动.command":     true,
-		"Linux/start.sh":       true,
-		"Windows/启动.cmd":       true,
-		"Windows/停止.cmd":       true,
-		"使用说明.txt":             true,
-		"iOS/导入说明.txt":         true,
-		"LICENSE.txt":          true,
-		"SHA256SUMS.txt":       true,
+		"macOS/启动.command": true,
+		"Linux/start.sh":   true,
+		"Windows/启动.cmd":   true,
+		"Windows/停止.cmd":   true,
+		"使用说明.txt":         true,
+		"iOS/导入说明.txt":     true,
+		"LICENSE.txt":      true,
+		"SHA256SUMS.txt":   true,
+	}
+	for _, names := range programs {
+		for _, name := range names {
+			files[name] = true
+		}
 	}
 	for _, f := range payload.File {
 		if !files[f.Name] || !f.Mode().IsRegular() || f.UncompressedSize64 == 0 {

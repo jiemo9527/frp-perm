@@ -73,7 +73,7 @@ docker compose ps
 | Windows x64 | 解压后双击 `Windows/启动.cmd`，停止用 `Windows/停止.cmd`。可以单独复制整个 `Windows/` 文件夹。 |
 | Linux x64 / ARM64 / ARMv7 | 保留解压目录结构，在根目录运行 `sh Linux/start.sh`。 |
 | macOS Intel / Apple Silicon | 在解压根目录运行 `sh macOS/启动.command`。 |
-| Android 10+ ARM64 | 安装 `Android/FRP-WADB.apk`，扫码或直接导入该设备的 ZIP。 |
+| Android 10+ ARM64 | 安装 `Android/FRP-WADB.apk`，扫码或直接导入该设备的 ZIP。非 Root 手机需要固定 TCP ADB 时，可另装同目录的 `Shizuku-Next.apk`。 |
 
 ### 2. 添加相册并打开网页
 
