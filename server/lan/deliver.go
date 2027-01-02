@@ -2,9 +2,9 @@ package lan
 
 import (
 	"github.com/fatedier/frp/pkg/msg"
-	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -195,26 +195,95 @@ func (s State) delivery(id string) *msg.ManagedConfig {
 	if !ok || d.Disabled {
 		return out
 	}
-	for _, name := range slices.Sorted(maps.Keys(d.Services)) {
+	var keys [16]string
+	var buf [2]channelSpec
+	names := serviceNames(keys[:0], d.Services)
+	for _, name := range names {
 		svc := d.Services[name]
-		for _, ch := range svc.channels(name) {
+		for _, ch := range svc.appendChannels(buf[:0], name) {
+			if out.Publish == nil {
+				out.Publish = make([]msg.ManagedPublish, 0, 2*len(names))
+			}
 			out.Publish = append(out.Publish, msg.ManagedPublish{Name: ch.name, Type: ch.kind, Secret: ch.secret, Port: svc.Port})
 		}
 	}
-	for _, owner := range slices.Sorted(maps.Keys(s.Devices)) {
-		for _, name := range slices.Sorted(maps.Keys(s.Devices[owner].Services)) {
-			if !s.Allowed(id, owner+"."+name) {
-				continue
-			}
-			svc := s.Devices[owner].Services[name]
-			for _, ch := range svc.channels(name) {
-				out.Visit = append(out.Visit, msg.ManagedVisit{
-					Owner: owner, Label: s.Devices[owner].Label, Name: ch.name, Type: ch.kind,
-					RDP:    svc.protocol() == "rdp" || svc.Port == 3389,
-					Secret: ch.secret, Bind: svc.Bind, Loopback: s.Devices[owner].Loopback, LocalPort: svc.Bind,
-				})
-			}
+	visit := func(hint int, owner, name, target string, capacity int) {
+		if !s.allowedAt(id, target, hint) {
+			return
+		}
+		dst := s.Devices[owner]
+		svc := dst.Services[name]
+		if out.Visit == nil {
+			out.Visit = make([]msg.ManagedVisit, 0, capacity)
+		}
+		for _, ch := range svc.appendChannels(buf[:0], name) {
+			out.Visit = append(out.Visit, msg.ManagedVisit{Owner: owner, Label: dst.Label, Name: ch.name, Type: ch.kind, RDP: svc.protocol() == "rdp" || svc.Port == 3389, Secret: ch.secret, Bind: svc.Bind, Loopback: dst.Loopback, LocalPort: svc.Bind})
 		}
 	}
+	if d.LAN {
+		var local [128]string
+		owners := local[:0]
+		count := 0
+		for owner, dst := range s.Devices {
+			if owner == id || dst.Disabled || len(dst.Services) == 0 {
+				continue
+			}
+			owners = append(owners, owner)
+			for _, svc := range dst.Services {
+				if !svc.Paused {
+					count++
+					if svc.tunnel() == "stcp+sudp" {
+						count++
+					}
+				}
+			}
+		}
+		slices.Sort(owners)
+		for _, owner := range owners {
+			names = serviceNames(names[:0], s.Devices[owner].Services)
+			for _, name := range names {
+				visit(-1, owner, name, owner+"."+name, count)
+			}
+		}
+		return out
+	}
+	// Index just this source for the current snapshot. Keep the original rule
+	// so allowedAt verifies membership without another full scan per target.
+	type grant struct {
+		owner, name string
+		index       int
+	}
+	var local [8]grant
+	grants := local[:0]
+	for i, r := range s.Rules {
+		if r.From != id {
+			continue
+		}
+		owner, name, ok := strings.Cut(r.Target, ".")
+		if ok {
+			grants = append(grants, grant{owner, name, i})
+		}
+	}
+	slices.SortFunc(grants, func(a, b grant) int {
+		if a.owner != b.owner {
+			return strings.Compare(a.owner, b.owner)
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	for i, g := range grants {
+		if i > 0 && s.Rules[grants[i-1].index].Target == s.Rules[g.index].Target {
+			continue
+		}
+		visit(g.index, g.owner, g.name, s.Rules[g.index].Target, len(grants)*2)
+	}
 	return out
+}
+func serviceNames(names []string, services map[string]Service) []string {
+	for name, svc := range services {
+		if !svc.Paused {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }

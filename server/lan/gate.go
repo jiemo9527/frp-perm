@@ -61,13 +61,18 @@ const udpSuffix = ".udp" // Dots are invalid in public service IDs.
 type channelSpec struct{ name, kind, secret string }
 
 func (s Service) channels(name string) []channelSpec {
+	return s.appendChannels(nil, name)
+}
+
+func (s Service) appendChannels(dst []channelSpec, name string) []channelSpec {
 	if s.Paused {
-		return nil
+		return dst
 	}
-	if s.tunnel() == "stcp+sudp" {
-		return []channelSpec{{name, "stcp", s.Key}, {name + udpSuffix, "sudp", s.UDPKey}}
+	kind := s.tunnel()
+	if kind == "stcp+sudp" {
+		return append(dst, channelSpec{name, "stcp", s.Key}, channelSpec{name + udpSuffix, "sudp", s.UDPKey})
 	}
-	return []channelSpec{{name, s.tunnel(), s.Key}}
+	return append(dst, channelSpec{name, kind, s.Key})
 }
 func (s Service) overlaps(other Service) bool {
 	return s.Bind == other.Bind && (s.tunnel() == other.tunnel() || s.tunnel() == "stcp+sudp" || other.tunnel() == "stcp+sudp")
@@ -97,6 +102,12 @@ type Rule struct{ From, Target string }
 // Allowed is the whole policy: managers reach every service, other devices need a rule.
 // A manager may publish services too; its role only widens what it can reach. Disabled devices neither reach nor offer anything.
 func (s State) Allowed(from, target string) bool {
+	return s.allowedAt(from, target, -1)
+}
+
+// A nonnegative hint identifies a candidate in this snapshot, never an
+// authorization decision. Always verify the exact source and target.
+func (s State) allowedAt(from, target string, hint int) bool {
 	owner, name, ok := strings.Cut(target, ".")
 	if !ok || owner == from {
 		return false
@@ -107,5 +118,12 @@ func (s State) Allowed(from, target string) bool {
 	if !registered || !published || svc.Paused || src.Disabled || dst.Disabled {
 		return false
 	}
-	return src.LAN || slices.Contains(s.Rules, Rule{from, target})
+	if src.LAN {
+		return true
+	}
+	rule := Rule{from, target}
+	if hint >= 0 && hint < len(s.Rules) && s.Rules[hint] == rule {
+		return true
+	}
+	return slices.Contains(s.Rules, rule)
 }
